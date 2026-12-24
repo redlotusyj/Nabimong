@@ -1,0 +1,18 @@
+{
+  // 브라우저 화면. public/*.js로 변환한다.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "moduleDetection": "auto",
+    "types": [],
+    "strict": true,
+    "noEmitOnError": true,
+    "rootDir": ".",
+    "outDir": "../public",
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["."]
+}

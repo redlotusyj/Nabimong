@@ -1,29 +1,35 @@
-import { api, h, toast } from './dom.js';
-import { openDrawing, shrinkPhoto } from './draw.js';
+import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, TagCount, Tone } from '../shared/types.d.ts';
+import { api, ApiError, h, messageOf, toast, type Child } from './dom.ts';
+import { openDrawing, shrinkPhoto } from './draw.ts';
 
-const view = document.getElementById('view');
-const tabs = document.getElementById('tabs');
-const KINDS = [['good', '좋은 꿈'], ['normal', '보통'], ['nightmare', '악몽']];
-const KIND = Object.fromEntries(KINDS);
+type AuthMode = 'login' | 'signup' | 'reset';
+type InputEv = Event & { currentTarget: HTMLInputElement };
+// 늦게 도착한 응답이 이미 떠난 화면을 덮어쓰지 않도록, 그리기 전에 isCurrent()를 확인한다.
+type View = (isCurrent: () => boolean, id: string | undefined, params: URLSearchParams) => void | Promise<void>;
+
+const view = document.getElementById('view')!;
+const tabs = document.getElementById('tabs')!;
+const KINDS: [Kind, string][] = [['good', '좋은 꿈'], ['normal', '보통'], ['nightmare', '악몽']];
+const KIND = Object.fromEntries(KINDS) as Record<Kind, string>;
 const MOODS = ['많이 나쁨', '나쁨', '보통', '좋음', '아주 좋음'];
 const BODIES = ['많이 피곤', '피곤', '보통', '괜찮음', '가뿐함'];
-const TONES = { good: '길몽으로 봐요', neutral: '상황에 따라 달라요', bad: '마음을 살펴볼 꿈' };
+const TONES: Record<Tone, string> = { good: '길몽으로 봐요', neutral: '상황에 따라 달라요', bad: '마음을 살펴볼 꿈' };
 const DRAFT = 'dream-draft';
-let me = null;
+let me: Account | null = null;
 
-const pad = (n) => String(n).padStart(2, '0');
-const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const pad = (n: number) => String(n).padStart(2, '0');
+const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => iso(new Date());
-const parse = (s) => new Date(`${s}T00:00:00`);
-const day = (s) => parse(s).toLocaleDateString('ko-KR', {
+const parse = (s: string) => new Date(`${s}T00:00:00`);
+const day = (s: string) => parse(s).toLocaleDateString('ko-KR', {
   ...(s.slice(0, 4) !== today().slice(0, 4) && { year: 'numeric' }), month: 'long', day: 'numeric', weekday: 'long',
 });
-const mark = (kind) => h('span', { class: `mark ${kind}`, 'aria-hidden': 'true' });
-const kindLabel = (kind) => h('span', { class: 'kind' }, mark(kind), KIND[kind]);
-const imageUrl = (id) => `/api/images/${id}`;
+const mark = (kind: Kind) => h('span', { class: `mark ${kind}`, 'aria-hidden': 'true' });
+const kindLabel = (kind: Kind) => h('span', { class: 'kind' }, mark(kind), KIND[kind]);
+const imageUrl = (id: string) => `/api/images/${id}`;
 
 /* ---------- 가입·로그인 ---------- */
-function authView(mode = 'login', email = '') {
+function authView(mode: AuthMode = 'login', email = '') {
   tabs.hidden = true;
   const copy = {
     login: ['나비몽', '로그인', '눈 뜨자마자, 잊기 전에 적어 두세요.'],
@@ -37,19 +43,19 @@ function authView(mode = 'login', email = '') {
     autocomplete: mode === 'login' ? 'current-password' : 'new-password',
   });
   const button = h('button', { class: 'primary' }, copy[1]);
-  const go = (m, label) => h('button', { type: 'button', class: 'link', onclick: () => authView(m, mail.value) }, label);
+  const go = (m: AuthMode, label: string) => h('button', { type: 'button', class: 'link', onclick: () => authView(m, mail.value) }, label);
   view.replaceChildren(h('div', { class: 'auth' },
     h('img', { src: '/icon.png', alt: '' }), h('h1', {}, copy[0]), h('p', { class: 'dim' }, copy[2]),
     h('form', {
-      onsubmit: async (e) => {
+      onsubmit: async (e: SubmitEvent) => {
         e.preventDefault();
         button.disabled = true;
         error.textContent = '';
         try {
           const body = { email: mail.value, password: pass.value };
-          if (mode === 'login') { me = await api('POST', '/login', body); enter(); } 
-          else codeView(mode, mail.value.trim(), await api('POST', `/${mode}`, body));
-        } catch (err) { error.textContent = err.message; button.disabled = false; }
+          if (mode === 'login') { me = await api<Account>('POST', '/login', body); enter(); }
+          else codeView(mode, mail.value.trim(), await api<CodeRequest>('POST', `/${mode}`, body));
+        } catch (err) { error.textContent = messageOf(err); button.disabled = false; }
       },
     },
     h('label', {}, '이메일', mail),
@@ -58,7 +64,7 @@ function authView(mode = 'login', email = '') {
     h('div', { class: 'links' }, mode === 'login' ? [go('signup', '처음이에요, 가입하기'), go('reset', '비밀번호를 잊었어요')] : go('login', '로그인으로 돌아가기'))));
 }
 
-function codeView(mode, email, { token, mailSent }) {
+function codeView(mode: AuthMode, email: string, { token, mailSent }: CodeRequest) {
   const error = h('p', { class: 'error', role: 'alert' });
   const code = h('input', { class: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, pattern: '[0-9]{6}', required: true });
   const button = h('button', { class: 'primary' }, mode === 'signup' ? '가입 완료' : '비밀번호 바꾸기');
@@ -68,12 +74,12 @@ function codeView(mode, email, { token, mailSent }) {
       ? `${email}로 보냈어요. 안 보이면 스팸함도 확인해 주세요. 10분 동안 쓸 수 있어요.`
       : '아직 메일 발송이 설정되지 않아, 인증번호가 서버를 켠 터미널에 표시됐어요.'),
     h('form', {
-      onsubmit: async (e) => {
+      onsubmit: async (e: SubmitEvent) => {
         e.preventDefault();
         button.disabled = true;
         error.textContent = '';
-        try { me = await api('POST', '/verify', { token, code: code.value }); enter(); }
-        catch (err) { error.textContent = err.message; button.disabled = false; code.select(); }
+        try { me = await api<Account>('POST', '/verify', { token, code: code.value }); enter(); }
+        catch (err) { error.textContent = messageOf(err); button.disabled = false; code.select(); }
       },
     }, h('label', {}, '인증번호 6자리', code), error, button),
     h('div', { class: 'links' }, h('button', { type: 'button', class: 'link', onclick: () => authView(mode, email) }, '이메일 다시 적기'))));
@@ -86,45 +92,50 @@ function enter() {
 }
 
 /* ---------- 적기 ---------- */
-function readDraft() {
+function readDraft(): DreamInput | null {
   try {
-    const d = JSON.parse(localStorage.getItem(DRAFT));
-    return d?.email === me.email ? d.dream : null;
+    const d = JSON.parse(localStorage.getItem(DRAFT) ?? 'null') as { email: string; dream: DreamInput } | null;
+    return d && d.email === me?.email ? d.dream : null;
   } catch { return null; }
 }
 
-function choices(label, items, get, set, { five = false, clearable = false } = {}) {
+function choices<T>(label: string, items: [T, Child][], get: () => T | null, set: (value: T) => void, { five = false } = {}) {
   const row = h('div', { class: `choices${five ? ' five' : ''}` });
-  const paint = () => [...row.children].forEach((b, i) => b.setAttribute('aria-pressed', get() === items[i][0]));
+  const paint = () => [...row.children].forEach((b, i) => b.setAttribute('aria-pressed', String(get() === items[i][0])));
   row.append(...items.map(([value, content]) => h('button', {
-    type: 'button', onclick: () => { set(clearable && get() === value ? null : value); paint(); },
+    type: 'button', onclick: () => { set(value); paint(); },
   }, content)));
   paint();
   return h('fieldset', {}, h('legend', {}, label), row);
 }
 
-async function writeView(isCurrent, id, params) {
-  const original = id ? await api('GET', `/dreams/${id}`) : null;
-  const known = await api('GET', '/tags');
+// 5단계 고르기. 고른 것을 다시 누르면 선택을 푼다.
+const scale = (label: string, names: string[], get: () => number | null, set: (value: number | null) => void) =>
+  choices<number>(label, names.map((name, i): [number, Child] => [i + 1, name]), get, (v) => set(get() === v ? null : v), { five: true });
+
+const writeView: View = async (isCurrent, id, params) => {
+  const original = id ? await api<Dream>('GET', `/dreams/${id}`) : null;
+  const known = await api<TagCount[]>('GET', '/tags');
   if (!isCurrent()) return;
-  const draft = !id && readDraft();
-  const d = {
+  const draft = id ? null : readDraft();
+  const d: DreamInput = {
     date: today(), kind: 'normal', content: '', tags: [], images: [], mood: null, body: null, conditionNote: '',
     ...(original ?? draft ?? {}),
   };
   const wrote = () => d.content.trim() || d.images.length || d.tags.length || d.conditionNote || d.mood || d.body;
-  if (!id && params.get('date')) d.date = params.get('date');
+  const asked = params.get('date');
+  if (!id && asked) d.date = asked;
   const keep = () => {
     if (id) return;
-    if (wrote()) localStorage.setItem(DRAFT, JSON.stringify({ email: me.email, dream: d }));
+    if (wrote()) localStorage.setItem(DRAFT, JSON.stringify({ email: me?.email, dream: d }));
     else localStorage.removeItem(DRAFT);
   };
 
   const dateText = h('h1');
   const dateInput = h('input', {
     type: 'date', value: d.date, required: true, 'aria-label': '꿈꾼 날짜',
-    onclick: (e) => { try { e.target.showPicker(); } catch { /* 지원하지 않는 브라우저는 기본 동작 */ } },
-    onchange: (e) => { if (e.target.value) d.date = e.target.value; e.target.value = d.date; dateText.textContent = day(d.date); keep(); },
+    onclick: (e: InputEv) => { try { e.currentTarget.showPicker(); } catch { /* 지원하지 않는 브라우저는 기본 동작 */ } },
+    onchange: (e: InputEv) => { if (e.currentTarget.value) d.date = e.currentTarget.value; e.currentTarget.value = d.date; dateText.textContent = day(d.date); keep(); },
   });
   dateText.textContent = day(d.date);
 
@@ -138,30 +149,30 @@ async function writeView(isCurrent, id, params) {
     h('img', { src: imageUrl(img), alt: `붙인 이미지 ${i + 1}` }),
     h('button', { type: 'button', 'aria-label': `이미지 ${i + 1} 빼기`, onclick: () => { d.images.splice(i, 1); paintThumbs(); keep(); } }, h('span', {}, '×')))));
   let uploads = 0;
-  async function attach(blob) {
+  async function attach(blob: Blob) {
     uploads++;
     save.disabled = true;
     try {
       if (d.images.length >= 8) throw new Error('이미지는 8장까지 붙일 수 있어요.');
-      d.images.push((await api('POST', '/images', blob)).id);
+      d.images.push((await api<{ id: string }>('POST', '/images', blob)).id);
       paintThumbs();
       keep();
-    } catch (err) { toast(err.message); } finally { save.disabled = --uploads > 0; }
+    } catch (err) { toast(messageOf(err)); } finally { save.disabled = --uploads > 0; }
   }
   const file = h('input', {
     type: 'file', accept: 'image/*', multiple: true,
     onchange: async () => {
-      const files = [...file.files];
+      const files = [...(file.files ?? [])];
       file.value = '';
       for (const f of files) {
-        try { await attach(await shrinkPhoto(f)); } catch (err) { toast(err.message); }
+        try { await attach(await shrinkPhoto(f)); } catch (err) { toast(messageOf(err)); }
       }
     },
   });
 
   const picked = h('div', { class: 'chips' });
   const suggested = h('div', { class: 'chips' });
-  const addTag = (raw) => {
+  const addTag = (raw: string) => {
     const tag = raw.replace(/^[#\s]+/, '').trim().slice(0, 30);
     if (tag && d.tags.length < 20 && !d.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) d.tags.push(tag);
     paintTags();
@@ -178,8 +189,8 @@ async function writeView(isCurrent, id, params) {
   const takeTag = () => { addTag(tagInput.value); tagInput.value = ''; };
   const tagInput = h('input', {
     'aria-label': '태그 추가', placeholder: '태그를 적고 엔터 (예: 바다)', maxlength: 31, enterkeyhint: 'done', autocapitalize: 'off',
-    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.isComposing) takeTag(); } },
-    oninput: (e) => { if (!e.isComposing && tagInput.value.includes(',')) { tagInput.value = tagInput.value.replace(',', ''); takeTag(); } },
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.isComposing) takeTag(); } },
+    oninput: (e: InputEvent) => { if (!e.isComposing && tagInput.value.includes(',')) { tagInput.value = tagInput.value.replace(',', ''); takeTag(); } },
     onblur: takeTag,
   });
 
@@ -191,18 +202,18 @@ async function writeView(isCurrent, id, params) {
 
   view.replaceChildren(h('form', {
     class: 'write',
-    onsubmit: async (e) => {
+    onsubmit: async (e: SubmitEvent) => {
       e.preventDefault();
       if (tagInput.value) takeTag();
       if (!d.content.trim() && !d.images.length) { toast('꿈 내용이나 그림을 남겨 주세요.'); return text.focus(); }
       save.disabled = true;
       try {
-        const saved = await api(id ? 'PUT' : 'POST', id ? `/dreams/${id}` : '/dreams', d);
+        const saved = await api<Dream>(id ? 'PUT' : 'POST', id ? `/dreams/${id}` : '/dreams', d);
         if (!id) localStorage.removeItem(DRAFT);
         toast('저장했어요.');
         location.replace(`#/dream/${saved.id}`);
       } catch (err) {
-        toast(err.message);
+        toast(messageOf(err));
         save.disabled = false;
       }
     },
@@ -211,27 +222,27 @@ async function writeView(isCurrent, id, params) {
   h('div', { class: 'paper' }, text, thumbs, h('div', { class: 'tools' },
     h('button', { type: 'button', class: 'quiet', onclick: async () => { const b = await openDrawing(); if (b) attach(b); } }, '그림 그리기'),
     h('label', { class: 'quiet' }, '사진 붙이기', file))),
-  choices('어떤 꿈이었나요?', KINDS.map(([v]) => [v, kindLabel(v)]), () => d.kind, (v) => { d.kind = v; keep(); }),
+  choices('어떤 꿈이었나요?', KINDS.map(([v]): [Kind, Child] => [v, kindLabel(v)]), () => d.kind, (v) => { d.kind = v; keep(); }),
   h('div', { class: 'tagbox' }, picked, tagInput, suggested),
   h('details', { open: Boolean(d.mood || d.body || d.conditionNote) }, h('summary', {}, '전날 컨디션'), h('div', { class: 'inside' },
-    choices('기분', MOODS.map((m, i) => [i + 1, m]), () => d.mood, (v) => { d.mood = v; keep(); }, { five: true, clearable: true }),
-    choices('몸 상태', BODIES.map((m, i) => [i + 1, m]), () => d.body, (v) => { d.body = v; keep(); }, { five: true, clearable: true }),
+    scale('기분', MOODS, () => d.mood, (v) => { d.mood = v; keep(); }),
+    scale('몸 상태', BODIES, () => d.body, (v) => { d.body = v; keep(); }),
     note)),
   save,
   id && h('button', { type: 'button', class: 'link', onclick: () => history.back() }, '고치지 않고 돌아가기')));
   paintThumbs();
   paintTags();
   if (!id && !d.content) text.focus();
-}
+};
 
 /* ---------- 목록 ---------- */
-function highlight(text, words) {
+function highlight(text: string, words: string[]): Child[] {
   if (!words.length) return [text];
   const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
   return text.split(re).map((part, i) => (i % 2 ? h('mark', {}, part) : part));
 }
 
-function dreamList(dreams, words = []) {
+function dreamList(dreams: Dream[], words: string[] = []) {
   return h('ul', { class: 'list' }, dreams.map((d) => {
     const at = Math.min(...words.map((w) => d.content.toLowerCase().indexOf(w.toLowerCase())).filter((i) => i >= 0));
     const excerpt = Number.isFinite(at) && at > 40 ? `…${d.content.slice(at - 20)}` : d.content;
@@ -245,19 +256,20 @@ function dreamList(dreams, words = []) {
 }
 
 /* ---------- 달력 ---------- */
-async function calendarView(isCurrent, _id, params) {
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.get('m')) ? params.get('m') : today().slice(0, 7);
-  const dreams = await api('GET', `/dreams?month=${month}`);
+const calendarView: View = async (isCurrent, _id, params) => {
+  const asked = params.get('m') ?? '';
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? asked : today().slice(0, 7);
+  const dreams = await api<Dream[]>('GET', `/dreams?month=${month}`);
   if (!isCurrent()) return;
   const [y, m] = month.split('-').map(Number);
-  const shift = (n) => { location.hash = `#/calendar?m=${iso(new Date(y, m - 1 + n, 1)).slice(0, 7)}`; };
+  const shift = (n: number) => { location.hash = `#/calendar?m=${iso(new Date(y, m - 1 + n, 1)).slice(0, 7)}`; };
   const byDay = Map.groupBy(dreams, (d) => d.date);
-  let selected = null;
+  let selected: string | null = null;
   const below = h('section', { 'aria-live': 'polite' });
-  const cells = [];
+  const cells: [string, HTMLButtonElement][] = [];
 
   function paint() {
-    cells.forEach(([date, b]) => b.setAttribute('aria-pressed', date === selected));
+    cells.forEach(([date, b]) => b.setAttribute('aria-pressed', String(date === selected)));
     const shown = selected ? byDay.get(selected) ?? [] : dreams;
     below.replaceChildren(
       h('h2', {}, selected ? day(selected) : `${m}월의 꿈 ${dreams.length}개`),
@@ -265,9 +277,9 @@ async function calendarView(isCurrent, _id, params) {
       selected && selected <= today() ? h('a', { class: 'link', href: `#/write?date=${selected}` }, '이날 꿈 적기') : '');
   }
 
-  const slots = [...Array(new Date(y, m - 1, 1).getDay()).fill(null), ...Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => i + 1)];
+  const slots: (number | null)[] = [...Array(new Date(y, m - 1, 1).getDay()).fill(null), ...Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => i + 1)];
   while (slots.length % 7) slots.push(null);
-  const rows = [];
+  const rows: HTMLTableRowElement[] = [];
   for (let i = 0; i < slots.length; i += 7) {
     rows.push(h('tr', {}, slots.slice(i, i + 7).map((n) => {
       if (!n) return h('td');
@@ -283,8 +295,8 @@ async function calendarView(isCurrent, _id, params) {
   }
   const monthInput = h('input', {
     type: 'month', value: month, 'aria-label': '달 고르기',
-    onclick: (e) => { try { e.target.showPicker(); } catch { /* 기본 동작 */ } },
-    onchange: (e) => { if (e.target.value) location.hash = `#/calendar?m=${e.target.value}`; },
+    onclick: (e: InputEv) => { try { e.currentTarget.showPicker(); } catch { /* 기본 동작 */ } },
+    onchange: (e: InputEv) => { if (e.currentTarget.value) location.hash = `#/calendar?m=${e.currentTarget.value}`; },
   });
   view.replaceChildren(
     h('div', { class: 'topline' },
@@ -296,22 +308,23 @@ async function calendarView(isCurrent, _id, params) {
     h('table', { class: 'cal' }, h('thead', {}, h('tr', {}, [...'일월화수목금토'].map((w) => h('th', { scope: 'col' }, w)))), h('tbody', {}, rows)),
     below);
   paint();
-}
+};
 
 /* ---------- 찾기 ---------- */
-async function searchView(isCurrent, _id, params) {
-  const known = await api('GET', '/tags');
+const searchView: View = async (isCurrent, _id, params) => {
+  const known = await api<TagCount[]>('GET', '/tags');
   if (!isCurrent()) return;
   const state = { q: params.get('q') ?? '', tag: params.get('tag') ?? '', kind: params.get('kind') ?? '' };
   const results = h('section', { 'aria-live': 'polite' });
-  let run = 0, timer;
+  let run = 0;
+  let timer: number | undefined;
   async function find() {
     const mine = ++run;
     const query = new URLSearchParams(Object.entries(state).filter(([, v]) => v.trim()));
     // 꿈을 보고 돌아왔을 때 찾던 상태가 남도록 주소에 기록한다.
     history.replaceState(null, '', `#/search${query.size ? `?${query}` : ''}`);
     try {
-      const dreams = await api('GET', `/dreams?${query}`);
+      const dreams = await api<Dream[]>('GET', `/dreams?${query}`);
       if (mine !== run || !isCurrent()) return;
       const words = state.q.split(/\s+/).map((w) => w.replace(/^#/, '')).filter(Boolean);
       results.replaceChildren(
@@ -319,9 +332,9 @@ async function searchView(isCurrent, _id, params) {
         dreams.length ? dreamList(dreams, words) : h('p', { class: 'dim empty' }, query.size ? '맞는 꿈이 없어요. 단어를 줄이거나 태그를 풀어 보세요.' : '아직 적어 둔 꿈이 없어요.'));
     } catch (err) { if (mine === run) failed(err); }
   }
-  const toggles = (items, key) => {
+  const toggles = (items: [string, Child][], key: 'kind' | 'tag') => {
     const row = h('div', { class: 'chips' });
-    const paint = () => [...row.children].forEach((b, i) => b.setAttribute('aria-pressed', state[key] === items[i][0]));
+    const paint = () => [...row.children].forEach((b, i) => b.setAttribute('aria-pressed', String(state[key] === items[i][0])));
     row.append(...items.map(([v, label]) => h('button', {
       type: 'button', class: 'chip', onclick: () => { state[key] = state[key] === v ? '' : v; paint(); find(); },
     }, label)));
@@ -337,25 +350,25 @@ async function searchView(isCurrent, _id, params) {
     input, toggles(KINDS.map(([v]) => [v, kindLabel(v)]), 'kind'),
     known.length > 0 && toggles(known.slice(0, 30).map((t) => [t.tag, `#${t.tag} ${t.count}`]), 'tag'), results));
   await find();
-}
+};
 
 /* ---------- 설정 ---------- */
-function settingsView() {
+const settingsView: View = () => {
   const hint = h('p', { class: 'dim', 'aria-live': 'polite' });
   const explain = () => {
     hint.textContent = {
       auto: '기기의 라이트·다크 모드를 따라 바뀌어요.',
       dark: '낮에도 어두운 화면을 유지해요.',
       light: '밤에도 밝은 화면을 유지해요.',
-    }[theme.get()];
+    }[window.theme.get()];
   };
   explain();
   view.replaceChildren(h('div', { class: 'settings' },
     h('h1', {}, '설정'),
-    h('div', {}, choices('화면', [['auto', '자동'], ['dark', '항상 밤'], ['light', '항상 낮']], theme.get, (v) => { theme.set(v); explain(); }), hint),
-    h('div', {}, h('p', { class: 'label' }, '로그인한 계정'), h('p', {}, me.email)),
+    h('div', {}, choices<ThemeChoice>('화면', [['auto', '자동'], ['dark', '항상 밤'], ['light', '항상 낮']], window.theme.get, (v) => { window.theme.set(v); explain(); }), hint),
+    h('div', {}, h('p', { class: 'label' }, '로그인한 계정'), h('p', {}, me?.email)),
     h('button', { type: 'button', class: 'quiet', onclick: logout }, '로그아웃')));
-}
+};
 
 async function logout() {
   if (readDraft() && !confirm('적다 만 꿈이 있어요. 로그아웃하면 지워져요. 계속할까요?')) return;
@@ -365,12 +378,12 @@ async function logout() {
     me = null;
     history.replaceState(null, '', '#/write');
     route();
-  } catch (err) { toast(err.message); }
+  } catch (err) { toast(messageOf(err)); }
 }
 
 /* ---------- 꿈 하나 ---------- */
-async function detailView(isCurrent, id) {
-  const d = await api('GET', `/dreams/${id}`);
+const detailView: View = async (isCurrent, id) => {
+  const d = await api<DreamWithReading>('GET', `/dreams/${id}`);
   if (!isCurrent()) return;
   const condition = [d.mood && `기분 ${MOODS[d.mood - 1]}`, d.body && `몸 상태 ${BODIES[d.body - 1]}`, d.conditionNote].filter(Boolean);
   view.replaceChildren(h('article', { class: 'detail' },
@@ -385,7 +398,7 @@ async function detailView(isCurrent, id) {
         class: 'quiet', onclick: async () => {
           if (!confirm('이 꿈을 지울까요? 붙인 그림도 함께 지워지고, 되돌릴 수 없어요.')) return;
           try { await api('DELETE', `/dreams/${id}`); toast('지웠어요.'); location.replace(`#/calendar?m=${d.date.slice(0, 7)}`); }
-          catch (err) { toast(err.message); }
+          catch (err) { toast(messageOf(err)); }
         },
       }, '지우기')),
     h('section', { class: 'reading' }, d.interpretations.length
@@ -393,29 +406,29 @@ async function detailView(isCurrent, id) {
         d.interpretations.map((r) => h('article', {}, h('h3', {}, r.title), h('p', { class: `tone ${r.tone}` }, TONES[r.tone]), h('p', {}, r.text))),
         h('p', { class: 'dim' }, '전해 내려오는 풀이를 모은 것이니 가볍게 읽어 주세요.')]
       : [h('h2', {}, '관련된 해몽을 찾을 수 없어요.'), h('p', { class: 'dim' }, '꿈에 나온 동물, 장소, 물건을 태그로 더하면 다시 찾아볼게요.')])));
-}
+};
 
 /* ---------- 이동 ---------- */
-const VIEWS = { write: writeView, edit: writeView, calendar: calendarView, search: searchView, dream: detailView, settings: settingsView };
+const VIEWS: Record<string, View | undefined> = { write: writeView, edit: writeView, calendar: calendarView, search: searchView, dream: detailView, settings: settingsView };
 let visit = 0;
 let openedOn = today();
 
-function failed(err) {
-  if (err.status === 401) { me = null; return authView(); }
-  view.replaceChildren(h('div', { class: 'empty' }, h('p', {}, err.message), h('button', { class: 'quiet', onclick: route }, '다시 시도')));
+function failed(err: unknown) {
+  if (err instanceof ApiError && err.status === 401) { me = null; return authView(); }
+  view.replaceChildren(h('div', { class: 'empty' }, h('p', {}, messageOf(err)), h('button', { class: 'quiet', onclick: route }, '다시 시도')));
 }
 
 async function route() {
   const mine = ++visit;
   const isCurrent = () => mine === visit;
   try {
-    me ??= await api('GET', '/me');
+    me ??= await api<Account>('GET', '/me');
     if (!isCurrent()) return;
     const [path, query] = location.hash.slice(2).split('?');
     const [name, id] = path.split('/');
     const render = VIEWS[name] ?? writeView;
     tabs.hidden = false;
-    for (const a of tabs.children) {
+    for (const a of tabs.querySelectorAll('a')) {
       if (a.hash === `#/${VIEWS[name] ? name : 'write'}`) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     }

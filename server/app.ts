@@ -1,13 +1,15 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { createAuth, HttpError } from './auth.js';
-import { openDb } from './db.js';
-import { createDreams } from './dreams.js';
-import { interpret } from './interpret.js';
+import type { Dream, DreamWithReading } from '../shared/types.d.ts';
+import { createAuth, HttpError, type JsonBody, type SignedIn } from './auth.ts';
+import { openDb } from './db.ts';
+import { createDreams } from './dreams.ts';
+import { interpret } from './interpret.ts';
+import type { Mailer } from './mail.ts';
 
 const PUBLIC = join(import.meta.dirname, '../public');
-const TYPES = {
+const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.png': 'image/png', '.webmanifest': 'application/manifest+json',
 };
@@ -17,8 +19,8 @@ const HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-async function readBody(req, max) {
-  const chunks = [];
+async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
@@ -28,36 +30,36 @@ async function readBody(req, max) {
   return Buffer.concat(chunks);
 }
 
-async function readJson(req) {
+async function readJson(req: IncomingMessage): Promise<JsonBody> {
   try {
-    const value = JSON.parse(await readBody(req, 200_000));
-    if (value && typeof value === 'object') return value;
+    const value: unknown = JSON.parse((await readBody(req, 200_000)).toString());
+    if (value && typeof value === 'object') return value as JsonBody;
   } catch (e) {
     if (e instanceof HttpError) throw e;
   }
   throw new HttpError(400, '요청 형식이 잘못됐어요.');
 }
 
-export function createApp({ dataDir, mailer, secureCookie = false }) {
+export function createApp({ dataDir, mailer, secureCookie = false }: { dataDir: string; mailer: Mailer; secureCookie?: boolean }): Server {
   const db = openDb(dataDir);
   const auth = createAuth(db, mailer);
   const dreams = createDreams(db, dataDir);
-  const cookie = (value, age) =>
+  const cookie = (value: string, age: number) =>
     `sid=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${secureCookie ? '; Secure' : ''}`;
-  const withReading = (dream) => ({ ...dream, interpretations: interpret(dream.content, dream.tags) });
+  const withReading = (dream: Dream): DreamWithReading => ({ ...dream, interpretations: interpret(dream.content, dream.tags) });
 
-  async function api(req, res, url) {
+  async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
     const { method } = req;
     const path = url.pathname.slice(4);
-    const send = (value, headers = {}) => {
+    const send = (value: unknown, headers: OutgoingHttpHeaders = {}) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
       res.end(JSON.stringify(value));
     };
     // 다른 사이트가 로그인 쿠키를 이용해 요청하는 것을 막는다(이 헤더는 같은 출처에서만 붙일 수 있음).
     if (method !== 'GET' && req.headers['x-dream-diary'] !== '1') throw new HttpError(403, '허용되지 않은 요청이에요.');
-    const ip = req.socket.remoteAddress;
-    const sid = /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
-    const signIn = ({ user, session }) =>
+    const ip = req.socket.remoteAddress ?? '';
+    const sid = /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
+    const signIn = ({ user, session }: SignedIn) =>
       send({ email: user.email }, { 'Set-Cookie': cookie(session, auth.sessionSeconds) });
 
     if (method === 'POST') {
@@ -92,7 +94,7 @@ export function createApp({ dataDir, mailer, secureCookie = false }) {
     throw new HttpError(404, '없는 주소예요.');
   }
 
-  async function staticFile(res, pathname) {
+  async function staticFile(res: ServerResponse, pathname: string): Promise<void> {
     const name = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (!/^[\w-]+\.\w+$/.test(name)) throw new HttpError(404, '없는 주소예요.');
     const data = await readFile(join(PUBLIC, name)).catch(() => { throw new HttpError(404, '없는 주소예요.'); });
@@ -103,13 +105,13 @@ export function createApp({ dataDir, mailer, secureCookie = false }) {
   const server = createServer(async (req, res) => {
     for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
     try {
-      const url = new URL(req.url, 'http://localhost');
+      const url = new URL(req.url ?? '/', 'http://localhost');
       if (url.pathname.startsWith('/api/')) await api(req, res, url);
       else await staticFile(res, url.pathname);
     } catch (e) {
       if (!(e instanceof HttpError)) console.error(e);
       if (res.headersSent) return res.end();
-      if (e.status === 413) res.setHeader('Connection', 'close');
+      if (e instanceof HttpError && e.status === 413) res.setHeader('Connection', 'close');
       res.writeHead(e instanceof HttpError ? e.status : 500, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: e instanceof HttpError ? e.message : '서버에 문제가 생겼어요.' }));
     }

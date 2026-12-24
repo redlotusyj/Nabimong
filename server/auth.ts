@@ -1,34 +1,61 @@
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { transaction } from './db.js';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Account, CodeRequest } from '../shared/types.d.ts';
+import { transaction } from './db.ts';
+import type { Mailer } from './mail.ts';
 
-const scryptAsync = promisify(scrypt);
+const scryptAsync = promisify<string, Buffer, number, Buffer>(scrypt);
 const CODE_TTL = 10 * 60_000;
 const SESSION_TTL = 90 * 86_400_000;
 const MAX_CODE_ATTEMPTS = 5;
 
+export type JsonBody = Record<string, unknown>;
+type Purpose = 'signup' | 'reset';
+
+export interface User extends Account {
+  id: number;
+}
+interface UserRow extends User {
+  password_hash: string;
+}
+interface PendingRow {
+  token_hash: string;
+  purpose: Purpose;
+  email: string;
+  password_hash: string;
+  code_hash: string;
+  attempts: number;
+  expires_at: number;
+}
+export interface SignedIn {
+  user: User;
+  session: string;
+}
+
 export class HttpError extends Error {
-  constructor(status, message) {
+  status: number;
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
 }
 
-const sha = (s) => createHash('sha256').update(s).digest('hex');
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const newToken = () => randomBytes(32).toString('base64url');
 
-async function hashPassword(password) {
+async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   const key = await scryptAsync(password, salt, 64);
   return `${salt.toString('hex')}:${key.toString('hex')}`;
 }
 
-async function checkPassword(password, stored) {
-  const [salt, key] = stored.split(':').map((h) => Buffer.from(h, 'hex'));
+async function checkPassword(password: string, stored: string): Promise<boolean> {
+  const [salt, key] = stored.split(':').map((h) => Buffer.from(h, 'hex')) as [Buffer, Buffer];
   return timingSafeEqual(await scryptAsync(password, salt, 64), key);
 }
 
-function parseEmail(value) {
+function parseEmail(value: unknown): string {
   const email = String(value ?? '').trim().toLowerCase();
   if (email.length > 254 || !/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(email)) {
     throw new HttpError(400, '이메일 주소를 다시 확인해 주세요.');
@@ -36,16 +63,16 @@ function parseEmail(value) {
   return email;
 }
 
-function parsePassword(value) {
+function parsePassword(value: unknown): string {
   if (typeof value !== 'string' || value.length < 8 || value.length > 200) {
     throw new HttpError(400, '비밀번호는 8자 이상으로 정해 주세요.');
   }
   return value;
 }
 
-export function createAuth(db, mailer) {
-  const hits = new Map();
-  function limit(key, max, windowMs) {
+export function createAuth(db: DatabaseSync, mailer: Mailer) {
+  const hits = new Map<string, { count: number; until: number }>();
+  function limit(key: string, max: number, windowMs: number): void {
     const now = Date.now();
     if (hits.size > 5000) for (const [k, v] of hits) if (v.until < now) hits.delete(k);
     const hit = hits.get(key);
@@ -53,16 +80,17 @@ export function createAuth(db, mailer) {
     else if (++hit.count > max) throw new HttpError(429, '시도가 너무 많아요. 잠시 후 다시 해 주세요.');
   }
 
-  const findUser = (email) => db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const findUser = (email: string) =>
+    db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
 
-  function startSession(userId) {
+  function startSession(userId: number): string {
     const token = newToken();
     db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(sha(token), userId, Date.now() + SESSION_TTL);
     return token;
   }
 
   // 가입과 비밀번호 재설정 모두: 인증번호를 보내고, 확인되면 새 비밀번호를 적용한다.
-  async function request(purpose, body, ip) {
+  async function request(purpose: Purpose, body: JsonBody, ip: string): Promise<CodeRequest> {
     const email = parseEmail(body.email);
     const password = parsePassword(body.password);
     limit(`mail-ip:${ip}`, 20, 3_600_000);
@@ -85,17 +113,17 @@ export function createAuth(db, mailer) {
         code,
       });
     } catch (e) {
-      console.error('메일 발송 실패:', e.message);
+      console.error('메일 발송 실패:', e instanceof Error ? e.message : e);
       db.prepare('DELETE FROM pending WHERE token_hash = ?').run(sha(token));
       throw new HttpError(502, '인증 메일을 보내지 못했어요. 메일 설정을 확인해 주세요.');
     }
     return { token, mailSent: mailer.live };
   }
 
-  function verify(body) {
+  function verify(body: JsonBody): SignedIn {
     const token = String(body.token ?? '');
     const code = String(body.code ?? '').trim();
-    const row = db.prepare('SELECT * FROM pending WHERE token_hash = ?').get(sha(token));
+    const row = db.prepare('SELECT * FROM pending WHERE token_hash = ?').get(sha(token)) as PendingRow | undefined;
     if (!row || row.expires_at < Date.now() || row.attempts >= MAX_CODE_ATTEMPTS) {
       throw new HttpError(410, '인증번호가 만료됐어요. 처음부터 다시 해 주세요.');
     }
@@ -110,15 +138,16 @@ export function createAuth(db, mailer) {
           .run(row.email, row.password_hash, Date.now());
       } else {
         db.prepare('UPDATE users SET password_hash = ? WHERE email = ?').run(row.password_hash, row.email);
-        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(findUser(row.email).id);
+        db.prepare('DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)').run(row.email);
       }
       db.prepare('DELETE FROM pending WHERE email = ?').run(row.email);
       const user = findUser(row.email);
+      if (!user) throw new HttpError(404, '가입되지 않은 이메일이에요.');
       return { user, session: startSession(user.id) };
     });
   }
 
-  async function login(body, ip) {
+  async function login(body: JsonBody, ip: string): Promise<SignedIn> {
     const email = parseEmail(body.email);
     limit(`login-ip:${ip}`, 50, 900_000);
     limit(`login:${email}`, 10, 900_000);
@@ -131,11 +160,11 @@ export function createAuth(db, mailer) {
     return { user, session: startSession(user.id) };
   }
 
-  const userFor = (token) => token && db.prepare(`
+  const userFor = (token: string) => db.prepare(`
     SELECT users.id, users.email FROM sessions JOIN users ON users.id = sessions.user_id
-    WHERE token_hash = ? AND expires_at > ?`).get(sha(token), Date.now());
+    WHERE token_hash = ? AND expires_at > ?`).get(sha(token), Date.now()) as User | undefined;
 
-  const logout = (token) => token && db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(token));
+  const logout = (token: string) => db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(token));
 
   return { request, verify, login, userFor, logout, sessionSeconds: SESSION_TTL / 1000 };
 }

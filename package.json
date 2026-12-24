@@ -7,11 +7,18 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env server/index.js",
-    "start:wifi": "HOST=0.0.0.0 node --env-file-if-exists=.env server/index.js",
-    "test": "node --test"
+    "build": "tsc -p web",
+    "start": "npm run build && node --env-file-if-exists=.env server/index.ts",
+    "start:wifi": "npm run build && HOST=0.0.0.0 node --env-file-if-exists=.env server/index.ts",
+    "typecheck": "tsc -p . && tsc -p web --noEmit",
+    "test": "npm run typecheck && node --test"
   },
   "dependencies": {
     "nodemailer": "^11.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.13",
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "^7.1.2"
   }
 }

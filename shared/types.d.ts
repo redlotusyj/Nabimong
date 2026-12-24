@@ -1,0 +1,44 @@
+// 서버와 화면이 주고받는 데이터의 모양. 한쪽만 고치면 타입 검사에서 걸린다.
+export type Kind = 'good' | 'normal' | 'nightmare';
+export type Tone = 'good' | 'neutral' | 'bad';
+
+export interface DreamInput {
+  date: string;
+  kind: Kind;
+  content: string;
+  tags: string[];
+  images: string[];
+  mood: number | null;
+  body: number | null;
+  conditionNote: string;
+}
+
+export interface Dream extends DreamInput {
+  id: number;
+}
+
+export interface Interpretation {
+  id: string;
+  word: string;
+  title: string;
+  tone: Tone;
+  text: string;
+}
+
+export interface DreamWithReading extends Dream {
+  interpretations: Interpretation[];
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
+}
+
+export interface Account {
+  email: string;
+}
+
+export interface CodeRequest {
+  token: string;
+  mailSent: boolean;
+}

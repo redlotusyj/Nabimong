@@ -1,14 +1,53 @@
 import { readFileSync } from 'node:fs';
+import type { Interpretation, Tone } from '../shared/types.d.ts';
 
-const load = (name) => JSON.parse(readFileSync(new URL(`../dictionary/${name}.json`, import.meta.url), 'utf8'));
-const dictionary = load('dreams');
-const celebrities = load('celebrities');
+interface Variant {
+  when: string;
+  title: string;
+  tone: Tone;
+  text: string;
+}
+export interface Entry {
+  id: string;
+  title: string;
+  tone: Tone;
+  text: string;
+  nouns?: string[];
+  stems?: string[];
+  phrases?: string[];
+  not?: string;
+  group?: string;
+  variants?: Variant[];
+}
+interface Celebrities {
+  names: string[];
+  stage: Record<string, string>;
+  ambiguous: Record<string, string>;
+}
+interface Sentence {
+  text: string;
+  tokens: string[];
+}
+interface Hit {
+  word: string;
+  text: string;
+}
+interface Star extends Hit {
+  surname: string;
+  real?: boolean;
+}
+type Found = Interpretation & { group?: string; order: number; specific: boolean };
+
+const load = <T>(name: string): T =>
+  JSON.parse(readFileSync(new URL(`../dictionary/${name}.json`, import.meta.url), 'utf8')) as T;
+const dictionary = load<Entry[]>('dreams');
+const celebrities = load<Celebrities>('celebrities');
 
 // 명사 뒤에 붙을 수 있는 말. 이 밖의 글자가 이어지면 다른 단어로 본다(물 → "물이" O, "물건" X).
 const PARTICLE = '이|가|은|는|을|를|의|에|에게|에게서|한테|한테서|께|께서|에서|와|과|랑|이랑|하고|로|으로|도|만|까지|부터|처럼|같은|같이|마다|보다|나|이나|든|이든|라|이라|라는|이라는|라고|이라고|인|인데|이고|였다|이었다|였는데|이었는데|였어|이었어|다|이다';
 const TAIL = new RegExp(`^(?:들)?(?:속|안|위|밖|옆|앞|뒤|밑|쪽)?(?:${PARTICLE})?(?:는|도|만|의)?$`);
 
-function nounHit(token, noun) {
+function nounHit(token: string, noun: string): boolean {
   // 두 글자 이상이면 붙여 쓴 합성어도 인정한다(검은고양이, 우리학교).
   const at = noun.length > 1 ? token.lastIndexOf(noun) : token.startsWith(noun) ? 0 : -1;
   return at >= 0 && TAIL.test(token.slice(at + noun.length));
@@ -17,8 +56,8 @@ function nounHit(token, noun) {
 // 사전 항목: nouns(조사까지 인식) · stems(단어 앞부분 일치, 활용형용) · phrases(문장 속 정규식)
 //            group(같은 값끼리는 하나만 표시)
 //            not(앞뒤 단어까지 본 문맥이 맞으면 제외) · variants(같은 문장에 when이 있으면 더 구체적인 풀이)
-function findHit(entry, sentences) {
-  const not = entry.not && new RegExp(entry.not);
+function findHit(entry: Entry, sentences: Sentence[]): Hit | null {
+  const not = entry.not ? new RegExp(entry.not) : null;
   for (const { text, tokens } of sentences) {
     const phrase = entry.phrases?.map((p) => new RegExp(p).exec(text)).find(Boolean);
     if (phrase) return { word: phrase[0], text };
@@ -37,9 +76,9 @@ const SURNAME = /^(?:남궁|황보|선우|독고|[김이박최정강조윤장임
 const NOT_NAME = /^(?:이야기|이상형|이름|나[오와왔온타]|안나|유명|신나|한테|한명|한사람|공연|방송|주인공|주변|우리|지나|전부|전체|노래|인사|구경|하고|하는|했|선물|전화|같)/;
 
 // 목록에 있는 이름이거나 '배우 김○○'처럼 직업 뒤에 온 세 글자 이름이면 성씨를 알아낸다.
-function findCelebrity(sentences) {
+function findCelebrity(sentences: Sentence[]): Star | null {
   const { names, stage, ambiguous } = celebrities;
-  const starts = (token, name) => token.startsWith(name) && nounHit(token, name);
+  const starts = (token: string, name: string) => token.startsWith(name) && nounHit(token, name);
   for (const { text, tokens } of sentences) {
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -61,11 +100,11 @@ function findCelebrity(sentences) {
   return null;
 }
 
-export function interpret(content, tags = []) {
+export function interpret(content: string, tags: string[] = []): Interpretation[] {
   const sentences = [...content.split(/[.!?…\n]+/), ...tags]
     .map((s) => s.normalize('NFC').trim()).filter(Boolean)
-    .map((text) => ({ text, tokens: text.match(/[가-힣]+|[0-9]+|[A-Za-z]+/g) ?? [] }));
-  const found = [];
+    .map((text): Sentence => ({ text, tokens: text.match(/[가-힣]+|[0-9]+|[A-Za-z]+/g) ?? [] }));
+  const found: Found[] = [];
   for (const entry of dictionary) {
     const star = entry.id === 'celebrity' && findCelebrity(sentences);
     if (star) {
@@ -87,7 +126,7 @@ export function interpret(content, tags = []) {
   }
   // 상황까지 맞는 풀이를 먼저, 그다음 글에 나온 순서대로.
   return found
-    .sort((a, b) => b.specific - a.specific || (a.order < 0) - (b.order < 0) || a.order - b.order)
+    .sort((a, b) => Number(b.specific) - Number(a.specific) || Number(a.order < 0) - Number(b.order < 0) || a.order - b.order)
     // 엄마와 친구가 함께 나와도 같은 조상 풀이는 한 번만 보여 준다.
     .filter((r, i, all) => !r.group || all.findIndex((x) => x.group === r.group) === i)
     .slice(0, 8)

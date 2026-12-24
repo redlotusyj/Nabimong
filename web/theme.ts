@@ -2,18 +2,18 @@
 (() => {
   const KEY = 'theme';
   const light = matchMedia('(prefers-color-scheme: light)');
-  const get = () => {
+  const get = (): ThemeChoice => {
     try {
       const saved = localStorage.getItem(KEY);
       return saved === 'dark' || saved === 'light' ? saved : 'auto';
     } catch { return 'auto'; }
   };
-  const apply = (choice = get()) => {
+  const apply = (choice: ThemeChoice = get()) => {
     const theme = choice === 'auto' ? (light.matches ? 'light' : 'dark') : choice;
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name=theme-color]').content = theme === 'light' ? '#f3eadb' : '#17120e';
+    document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = theme === 'light' ? '#f3eadb' : '#17120e';
   };
   light.addEventListener('change', () => apply());
-  window.theme = { get, set(choice) { localStorage.setItem(KEY, choice); apply(choice); } };
+  window.theme = { get, set(choice: ThemeChoice) { localStorage.setItem(KEY, choice); apply(choice); } };
   apply();
 })();

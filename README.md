@@ -8,8 +8,11 @@ Dream Diary
 npm install
 npm start            # 이 맥에서만: http://localhost:4477
 npm run start:wifi   # 같은 와이파이의 아이폰에서도 접속
-npm test
+npm test             # 타입 검사와 자동 테스트
 ```
+
+TypeScript로 되어 있습니다. 서버(`server/`)는 Node가 바로 실행하고, 화면(`web/`)은 켤 때 `public/*.js`로 변환됩니다.
+화면 코드를 고쳤다면 `npm run build` 후 새로고침하세요. 서버와 화면이 함께 쓰는 타입은 `shared/types.d.ts`에 있습니다.
 
 `start:wifi`는 암호화되지 않은 HTTP입니다. 집처럼 믿을 수 있는 와이파이에서만 쓰세요.
 

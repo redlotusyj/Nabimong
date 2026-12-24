@@ -1,6 +1,17 @@
 import nodemailer from 'nodemailer';
 
-export function createMailer(env = process.env) {
+export interface Mail {
+  to: string;
+  subject: string;
+  code: string;
+}
+
+export interface Mailer {
+  live: boolean;
+  send(mail: Mail): Promise<void>;
+}
+
+export function createMailer(env: NodeJS.ProcessEnv = process.env): Mailer {
   if (!env.SMTP_USER || !env.SMTP_PASS) {
     return {
       live: false,

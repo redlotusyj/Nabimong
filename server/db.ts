@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-export function openDb(dataDir) {
+export function openDb(dataDir: string): DatabaseSync {
   mkdirSync(join(dataDir, 'uploads'), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dataDir, 'dreams.db'));
   db.exec(`
@@ -60,7 +60,7 @@ export function openDb(dataDir) {
   return db;
 }
 
-export function transaction(db, fn) {
+export function transaction<T>(db: DatabaseSync, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();

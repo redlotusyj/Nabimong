@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { interpret } from '../server/interpret.js';
+import { interpret, type Entry } from '../server/interpret.ts';
 
-const ids = (text, tags) => interpret(text, tags).map((r) => r.id);
+const ids = (text: string, tags?: string[]) => interpret(text, tags).map((r) => r.id);
 
 test('조사가 붙은 키워드와 상황별 풀이를 찾는다', () => {
   assert.equal(interpret('큰 뱀에게 물렸다')[0].title, '뱀에게 물리는 꿈');
@@ -29,11 +29,11 @@ test('글자만 겹치는 다른 단어는 찾지 않는다', () => {
 
 test('태그로도 찾고, 상황 풀이는 같은 문장일 때만 쓴다', () => {
   assert.deepEqual(ids('이상한 기분이었다', ['호랑이']), ['tiger']);
-  assert.equal(interpret('뱀을 봤다. 모기에 물렸다.').find((r) => r.id === 'snake').title, '뱀이 나오는 꿈');
+  assert.equal(interpret('뱀을 봤다. 모기에 물렸다.').find((r) => r.id === 'snake')?.title, '뱀이 나오는 꿈');
 });
 
 test('사전 형식이 올바르다', () => {
-  const dict = JSON.parse(readFileSync(new URL('../dictionary/dreams.json', import.meta.url)));
+  const dict = JSON.parse(readFileSync(new URL('../dictionary/dreams.json', import.meta.url), 'utf8')) as Entry[];
   assert.equal(new Set(dict.map((e) => e.id)).size, dict.length);
   for (const e of dict) {
     assert.ok(e.title && e.text && ['good', 'neutral', 'bad'].includes(e.tone), e.id);
@@ -43,7 +43,7 @@ test('사전 형식이 올바르다', () => {
 });
 
 test('연예인은 성씨의 조상신으로 풀이한다', () => {
-  const title = (t) => interpret(t).find((r) => r.id === 'celebrity')?.title ?? null;
+  const title = (t: string) => interpret(t).find((r) => r.id === 'celebrity')?.title ?? null;
   for (const [text, name, surname] of [
     ['유재석이랑 밥을 먹었다', '유재석', '유'], ['아이유가 노래했다', '아이유', '이'], ['가수 비가 춤췄다', '비', '정'],
     ['배우 김다미가 나왔다', '김다미', '김'], ['마동석한테 쫓겼다', '마동석', '이'],
@@ -55,8 +55,9 @@ test('연예인은 성씨의 조상신으로 풀이한다', () => {
 });
 
 test('부모님, 친척, 아는 사람은 조상으로 한 번만 풀이한다', () => {
-  for (const [t, id] of [['엄마가 나왔다', 'parents'], ['큰아버지를 만났다', 'relatives'], ['작은 엄마가 왔다', 'relatives'], ['이모랑 걸었다', 'relatives'],
-    ['친구랑 놀았다', 'acquaintance'], ['아는 사람이 나왔다', 'acquaintance'], ['아는 언니를 봤다', 'acquaintance']]) {
+  const people: [string, string][] = [['엄마가 나왔다', 'parents'], ['큰아버지를 만났다', 'relatives'], ['작은 엄마가 왔다', 'relatives'], ['이모랑 걸었다', 'relatives'],
+    ['친구랑 놀았다', 'acquaintance'], ['아는 사람이 나왔다', 'acquaintance'], ['아는 언니를 봤다', 'acquaintance']];
+  for (const [t, id] of people) {
     assert.deepEqual(ids(t), [id], t);
     assert.match(interpret(t)[0].text, /조상/);
   }
