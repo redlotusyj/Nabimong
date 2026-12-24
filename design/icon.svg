@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#17120e"/>
+  <defs>
+    <g id="wing">
+      <path d="M262 262 C276 176 336 104 402 106 C452 108 456 172 432 222 C408 268 340 288 262 270 Z" fill="#e5a653"/>
+      <path d="M262 278 C322 284 384 296 392 340 C398 384 352 416 316 396 C284 378 268 330 262 278 Z" fill="#c9713f"/>
+      <path d="M398 142 A46 46 0 1 0 416 212 A38 38 0 1 1 398 142 Z" fill="#17120e"/>
+      <path d="M259 188 C264 152 280 126 306 112" fill="none" stroke="#ecdfcc" stroke-width="8" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <use xlink:href="#wing"/>
+  <use xlink:href="#wing" transform="translate(512 0) scale(-1 1)"/>
+  <path d="M256 180 C270 180 272 200 268 222 C272 270 266 330 256 362 C246 330 240 270 244 222 C240 200 242 180 256 180 Z" fill="#ecdfcc"/>
+</svg>

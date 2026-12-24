@@ -1,0 +1,3 @@
+{ "name": "나비몽 - 꿈 일기와 해몽", "short_name": "나비몽", "lang": "ko", "start_url": "/", "display": "standalone",
+  "background_color": "#17120e", "theme_color": "#17120e",
+  "icons": [{ "src": "/icon.png", "sizes": "512x512", "type": "image/png" }] }
