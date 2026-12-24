@@ -23,7 +23,12 @@ TypeScript로 되어 있습니다. 서버(`server/`)는 Node가 바로 실행하
 
 ## 데이터
 
-꿈과 계정은 `data/dreams.db`, 이미지는 `data/uploads/`에 저장됩니다. 서버를 끄고 `data/` 폴더를 통째로 복사하면 백업입니다.
+맥에서 켜면 계정, 꿈, 이미지가 모두 `data/pg/`에 저장됩니다. 서버를 끄고 `data/` 폴더를 통째로 복사하면 백업입니다.
+Node 안에서 도는 Postgres(PGlite)라서 인터넷에 올렸을 때 쓰는 Supabase와 같은 SQL로 동작합니다. 두 곳의 기록은 서로 이어지지 않습니다.
+
+## 인터넷에 올리기
+
+[DEPLOY.md](DEPLOY.md)를 보세요.
 
 ## 해몽 사전
 

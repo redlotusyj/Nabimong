@@ -1,0 +1,39 @@
+# 인터넷에 올리기 (Vercel + Supabase)
+
+앱은 Vercel에서 돌고, 계정·꿈·이미지는 Supabase의 Postgres에 저장됩니다.
+비밀번호가 들어가는 값은 Vercel 설정 화면에만 넣고, 코드나 채팅에는 남기지 마세요.
+
+## 1. Supabase
+
+1. 새 프로젝트를 만듭니다. 지역은 **Seoul (ap-northeast-2)** 을 고르고, DB 비밀번호는 영문과 숫자로만 길게 정해 보관합니다.
+2. **SQL Editor**에 [`db/schema.sql`](db/schema.sql) 내용을 모두 붙여 넣고 실행합니다.
+3. 위쪽 **Connect**에서 **Transaction pooler** 주소(포트 6543)를 복사하고, `[YOUR-PASSWORD]`를 DB 비밀번호로 바꿉니다. 이것이 `DATABASE_URL`입니다.
+
+## 2. Gmail 앱 비밀번호
+
+2단계 인증을 켠 뒤 https://myaccount.google.com/apppasswords 에서 만듭니다.
+
+## 3. Vercel
+
+1. **Add New → Project**에서 GitHub의 `Nabimong`을 가져옵니다. 빌드 설정은 `vercel.json`에 있으니 바꾸지 않습니다.
+2. **Environment Variables**에 넣고 배포합니다.
+
+| 이름 | 값 |
+| --- | --- |
+| `DATABASE_URL` | 1번에서 만든 주소 |
+| `SMTP_USER` | 보내는 Gmail 주소 |
+| `SMTP_PASS` | Gmail 앱 비밀번호 |
+| `DATABASE_CA` | (선택, 권장) Supabase의 Database Settings → SSL Configuration에서 받은 인증서 파일 내용. 넣으면 접속한 DB가 진짜 Supabase인지까지 확인합니다. 없으면 암호화만 합니다. |
+
+값을 나중에 바꾸면 **Redeploy**를 해야 반영됩니다.
+
+## 4. 도메인
+
+1. Vercel 프로젝트의 **Settings → Domains**에 `nabimong.kr`과 `www.nabimong.kr`을 추가합니다.
+2. 화면에 나오는 A 레코드(`@`)와 CNAME 레코드(`www`)를 가비아 DNS 설정에 넣습니다. 같은 호스트의 기존 레코드는 지웁니다.
+
+## 문제가 생기면
+
+- **"서버 설정이 아직 끝나지 않았어요"**: 괄호 안의 환경 변수가 빠졌습니다.
+- **"서버에 문제가 생겼어요"**: Vercel의 **Logs**를 봅니다. `relation "users" does not exist`는 1-2번을 하지 않은 것이고, `password authentication failed`는 DB 비밀번호가 틀린 것입니다.
+- 무료 Supabase 프로젝트는 일주일 동안 쓰지 않으면 멈춥니다. Supabase 화면에서 다시 켜면 기록은 그대로 있습니다.

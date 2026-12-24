@@ -4,3 +4,4 @@ data/
 .DS_Store
 # web/*.ts에서 만들어지는 파일
 public/*.js
+.vercel/

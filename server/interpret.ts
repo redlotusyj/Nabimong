@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import celebrityData from '../dictionary/celebrities.json' with { type: 'json' };
+import dreamData from '../dictionary/dreams.json' with { type: 'json' };
 import type { Interpretation, Tone } from '../shared/types.d.ts';
 
 interface Variant {
@@ -38,10 +39,8 @@ interface Star extends Hit {
 }
 type Found = Interpretation & { group?: string; order: number; specific: boolean };
 
-const load = <T>(name: string): T =>
-  JSON.parse(readFileSync(new URL(`../dictionary/${name}.json`, import.meta.url), 'utf8')) as T;
-const dictionary = load<Entry[]>('dreams');
-const celebrities = load<Celebrities>('celebrities');
+const dictionary = dreamData as Entry[];
+const celebrities: Celebrities = celebrityData;
 
 // 명사 뒤에 붙을 수 있는 말. 이 밖의 글자가 이어지면 다른 단어로 본다(물 → "물이" O, "물건" X).
 const PARTICLE = '이|가|은|는|을|를|의|에|에게|에게서|한테|한테서|께|께서|에서|와|과|랑|이랑|하고|로|으로|도|만|까지|부터|처럼|같은|같이|마다|보다|나|이나|든|이든|라|이라|라는|이라는|라고|이라고|인|인데|이고|였다|이었다|였는데|이었는데|였어|이었어|다|이다';

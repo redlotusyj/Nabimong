@@ -1,8 +1,7 @@
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import type { DatabaseSync } from 'node:sqlite';
 import type { Account, CodeRequest } from '../shared/types.d.ts';
-import { transaction } from './db.ts';
+import type { Db, Queryable } from './db.ts';
 import type { Mailer } from './mail.ts';
 
 const scryptAsync = promisify<string, Buffer, number, Buffer>(scrypt);
@@ -25,8 +24,6 @@ interface PendingRow {
   email: string;
   password_hash: string;
   code_hash: string;
-  attempts: number;
-  expires_at: number;
 }
 export interface SignedIn {
   user: User;
@@ -70,42 +67,50 @@ function parsePassword(value: unknown): string {
   return value;
 }
 
-export function createAuth(db: DatabaseSync, mailer: Mailer) {
-  const hits = new Map<string, { count: number; until: number }>();
-  function limit(key: string, max: number, windowMs: number): void {
-    const now = Date.now();
-    if (hits.size > 5000) for (const [k, v] of hits) if (v.until < now) hits.delete(k);
-    const hit = hits.get(key);
-    if (!hit || hit.until < now) hits.set(key, { count: 1, until: now + windowMs });
-    else if (++hit.count > max) throw new HttpError(429, '시도가 너무 많아요. 잠시 후 다시 해 주세요.');
+export function createAuth(db: Db, mailer: Mailer) {
+  // 개인 정보가 남지 않게 이메일과 IP는 해시로 센다.
+  async function limit(name: string, max: number, windowMs: number): Promise<void> {
+    const [{ count }] = await db.query<{ count: number }>(`
+      insert into rate_limits as r (key, count, resets_at) values ($1, 1, now() + $2::float8 * interval '1 millisecond')
+      on conflict (key) do update set
+        count = case when r.resets_at < now() then 1 else r.count + 1 end,
+        resets_at = case when r.resets_at < now() then excluded.resets_at else r.resets_at end
+      returning count`, [sha(name), windowMs]);
+    if (count > max) throw new HttpError(429, '시도가 너무 많아요. 잠시 후 다시 해 주세요.');
   }
 
-  const findUser = (email: string) =>
-    db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
+  const findUser = async (email: string) =>
+    (await db.query<UserRow>('select id, email, password_hash from users where email = $1', [email])).at(0);
 
-  function startSession(userId: number): string {
+  async function startSession(q: Queryable, userId: number): Promise<string> {
     const token = newToken();
-    db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(sha(token), userId, Date.now() + SESSION_TTL);
+    await q.query(`insert into sessions (token_hash, user_id, expires_at)
+      values ($1, $2, now() + $3::float8 * interval '1 millisecond')`, [sha(token), userId, SESSION_TTL]);
     return token;
+  }
+
+  async function forgetExpired(): Promise<void> {
+    await db.query('delete from pending where expires_at < now()');
+    await db.query('delete from sessions where expires_at < now()');
+    await db.query('delete from rate_limits where resets_at < now()');
   }
 
   // 가입과 비밀번호 재설정 모두: 인증번호를 보내고, 확인되면 새 비밀번호를 적용한다.
   async function request(purpose: Purpose, body: JsonBody, ip: string): Promise<CodeRequest> {
     const email = parseEmail(body.email);
     const password = parsePassword(body.password);
-    limit(`mail-ip:${ip}`, 20, 3_600_000);
-    limit(`mail:${email}`, 5, 3_600_000);
-    const exists = Boolean(findUser(email));
+    await limit(`mail-ip:${ip}`, 20, 3_600_000);
+    await limit(`mail:${email}`, 5, 3_600_000);
+    const exists = Boolean(await findUser(email));
     if (purpose === 'signup' && exists) throw new HttpError(409, '이미 가입된 이메일이에요. 로그인해 주세요.');
     if (purpose === 'reset' && !exists) throw new HttpError(404, '가입되지 않은 이메일이에요.');
 
     const token = newToken();
     const code = String(randomInt(1_000_000)).padStart(6, '0');
-    const passwordHash = await hashPassword(password);
-    db.prepare('DELETE FROM pending WHERE expires_at < ?').run(Date.now());
-    db.prepare(`INSERT INTO pending (token_hash, purpose, email, password_hash, code_hash, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(sha(token), purpose, email, passwordHash, sha(token + code), Date.now() + CODE_TTL);
+    await forgetExpired();
+    await db.query(`insert into pending (token_hash, purpose, email, password_hash, code_hash, expires_at)
+      values ($1, $2, $3, $4, $5, now() + $6::float8 * interval '1 millisecond')`,
+    [sha(token), purpose, email, await hashPassword(password), sha(token + code), CODE_TTL]);
     try {
       await mailer.send({
         to: email,
@@ -114,57 +119,54 @@ export function createAuth(db: DatabaseSync, mailer: Mailer) {
       });
     } catch (e) {
       console.error('메일 발송 실패:', e instanceof Error ? e.message : e);
-      db.prepare('DELETE FROM pending WHERE token_hash = ?').run(sha(token));
+      await db.query('delete from pending where token_hash = $1', [sha(token)]);
       throw new HttpError(502, '인증 메일을 보내지 못했어요. 메일 설정을 확인해 주세요.');
     }
     return { token, mailSent: mailer.live };
   }
 
-  function verify(body: JsonBody): SignedIn {
+  async function verify(body: JsonBody): Promise<SignedIn> {
     const token = String(body.token ?? '');
     const code = String(body.code ?? '').trim();
-    const row = db.prepare('SELECT * FROM pending WHERE token_hash = ?').get(sha(token)) as PendingRow | undefined;
-    if (!row || row.expires_at < Date.now() || row.attempts >= MAX_CODE_ATTEMPTS) {
-      throw new HttpError(410, '인증번호가 만료됐어요. 처음부터 다시 해 주세요.');
-    }
-    if (sha(token + code) !== row.code_hash) {
-      db.prepare('UPDATE pending SET attempts = attempts + 1 WHERE token_hash = ?').run(row.token_hash);
-      throw new HttpError(400, '인증번호가 맞지 않아요.');
-    }
-    return transaction(db, () => {
-      if (row.purpose === 'signup') {
-        if (findUser(row.email)) throw new HttpError(409, '이미 가입된 이메일이에요. 로그인해 주세요.');
-        db.prepare('INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?)')
-          .run(row.email, row.password_hash, Date.now());
-      } else {
-        db.prepare('UPDATE users SET password_hash = ? WHERE email = ?').run(row.password_hash, row.email);
-        db.prepare('DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)').run(row.email);
+    // 확인보다 먼저 횟수를 올려, 동시에 여러 번 보내도 정해진 횟수를 넘지 못하게 한다.
+    const [row] = await db.query<PendingRow>(`update pending set attempts = attempts + 1
+      where token_hash = $1 and expires_at > now() and attempts < $2 returning *`, [sha(token), MAX_CODE_ATTEMPTS]);
+    if (!row) throw new HttpError(410, '인증번호가 만료됐어요. 처음부터 다시 해 주세요.');
+    if (sha(token + code) !== row.code_hash) throw new HttpError(400, '인증번호가 맞지 않아요.');
+    return db.transaction(async (tx) => {
+      const [user] = row.purpose === 'signup'
+        ? await tx.query<User>(`insert into users (email, password_hash) values ($1, $2)
+            on conflict (email) do nothing returning id, email`, [row.email, row.password_hash])
+        : await tx.query<User>('update users set password_hash = $2 where email = $1 returning id, email', [row.email, row.password_hash]);
+      if (!user) {
+        throw row.purpose === 'signup'
+          ? new HttpError(409, '이미 가입된 이메일이에요. 로그인해 주세요.')
+          : new HttpError(404, '가입되지 않은 이메일이에요.');
       }
-      db.prepare('DELETE FROM pending WHERE email = ?').run(row.email);
-      const user = findUser(row.email);
-      if (!user) throw new HttpError(404, '가입되지 않은 이메일이에요.');
-      return { user, session: startSession(user.id) };
+      if (row.purpose === 'reset') await tx.query('delete from sessions where user_id = $1', [user.id]);
+      await tx.query('delete from pending where email = $1', [row.email]);
+      return { user, session: await startSession(tx, user.id) };
     });
   }
 
   async function login(body: JsonBody, ip: string): Promise<SignedIn> {
     const email = parseEmail(body.email);
-    limit(`login-ip:${ip}`, 50, 900_000);
-    limit(`login:${email}`, 10, 900_000);
-    const user = findUser(email);
+    await limit(`login-ip:${ip}`, 50, 900_000);
+    await limit(`login:${email}`, 10, 900_000);
+    const user = await findUser(email);
     if (!user || !(await checkPassword(String(body.password ?? '').slice(0, 200), user.password_hash))) {
       throw new HttpError(401, '이메일이나 비밀번호가 맞지 않아요.');
     }
-    hits.delete(`login:${email}`);
-    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-    return { user, session: startSession(user.id) };
+    await db.query('delete from rate_limits where key = $1', [sha(`login:${email}`)]);
+    return { user, session: await startSession(db, user.id) };
   }
 
-  const userFor = (token: string) => db.prepare(`
-    SELECT users.id, users.email FROM sessions JOIN users ON users.id = sessions.user_id
-    WHERE token_hash = ? AND expires_at > ?`).get(sha(token), Date.now()) as User | undefined;
+  const userFor = async (token: string) => token
+    ? (await db.query<User>(`select users.id, users.email from sessions join users on users.id = sessions.user_id
+        where token_hash = $1 and expires_at > now()`, [sha(token)])).at(0)
+    : undefined;
 
-  const logout = (token: string) => db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(token));
+  const logout = (token: string) => db.query('delete from sessions where token_hash = $1', [sha(token)]);
 
   return { request, verify, login, userFor, logout, sessionSeconds: SESSION_TTL / 1000 };
 }

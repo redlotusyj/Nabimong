@@ -8,17 +8,22 @@
   },
   "scripts": {
     "build": "tsc -p web",
+    "build:vercel": "npm run build && node scripts/build-vercel.ts",
     "start": "npm run build && node --env-file-if-exists=.env server/index.ts",
     "start:wifi": "npm run build && HOST=0.0.0.0 node --env-file-if-exists=.env server/index.ts",
     "typecheck": "tsc -p . && tsc -p web --noEmit",
     "test": "npm run typecheck && node --test"
   },
   "dependencies": {
-    "nodemailer": "^11.1.0"
+    "@electric-sql/pglite": "^0.6.4",
+    "nodemailer": "^11.1.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^25.9.13",
     "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   }
 }

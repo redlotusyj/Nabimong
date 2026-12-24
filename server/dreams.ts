@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import type { Dream, DreamInput, Kind, TagCount } from '../shared/types.d.ts';
 import { HttpError, type JsonBody } from './auth.ts';
-import { transaction } from './db.ts';
+import type { Db, Param, Queryable } from './db.ts';
 
 const KINDS: readonly Kind[] = ['good', 'normal', 'nightmare'];
 const isKind = (v: unknown): v is Kind => (KINDS as readonly unknown[]).includes(v);
@@ -18,6 +15,8 @@ interface DreamRow {
   mood: number | null;
   body: number | null;
   condition_note: string;
+  tags: string[];
+  images: string[];
 }
 export interface DreamFilter {
   month?: string;
@@ -69,111 +68,90 @@ function parseDream(body: JsonBody): DreamInput {
   };
 }
 
-export function createDreams(db: DatabaseSync, dataDir: string) {
-  const fileOf = (id: string) => join(dataDir, 'uploads', id);
-  const removeFiles = (ids: string[]) => ids.forEach((id) => rmSync(fileOf(id), { force: true }));
+const SELECT = `select d.id, d.date, d.kind, d.content, d.mood, d.body, d.condition_note,
+  coalesce((select json_agg(t.tag order by t.position) from dream_tags t where t.dream_id = d.id), '[]') as tags,
+  coalesce((select json_agg(i.id order by i.position) from images i where i.dream_id = d.id), '[]') as images
+  from dreams d`;
 
-  const idsOf = (rows: unknown[]) => (rows as { id: string }[]).map((r) => r.id);
+const toDream = ({ condition_note, ...row }: DreamRow): Dream => ({ ...row, conditionNote: condition_note });
 
-  function hydrate(row: DreamRow): Dream {
-    return {
-      id: row.id, date: row.date, kind: row.kind, content: row.content,
-      mood: row.mood, body: row.body, conditionNote: row.condition_note,
-      tags: (db.prepare('SELECT tag FROM dream_tags WHERE dream_id = ? ORDER BY position').all(row.id) as { tag: string }[]).map((r) => r.tag),
-      images: idsOf(db.prepare('SELECT id FROM images WHERE dream_id = ? ORDER BY position').all(row.id)),
-    };
-  }
-
-  function get(userId: number, id: number): Dream {
-    const row = db.prepare('SELECT * FROM dreams WHERE id = ? AND user_id = ?').get(id, userId) as DreamRow | undefined;
+export function createDreams(db: Db) {
+  async function find(q: Queryable, userId: number, id: number): Promise<Dream> {
+    const [row] = await q.query<DreamRow>(`${SELECT} where d.id = $1 and d.user_id = $2`, [id, userId]);
     if (!row) throw new HttpError(404, '꿈을 찾을 수 없어요.');
-    return hydrate(row);
+    return toDream(row);
   }
+  const get = (userId: number, id: number) => find(db, userId, id);
 
-  function save(userId: number, id: number | null, body: JsonBody): Dream {
+  function save(userId: number, id: number | null, body: JsonBody): Promise<Dream> {
     const d = parseDream(body);
-    const now = Date.now();
-    const { savedId, dropped } = transaction(db, () => {
-      let savedId: number;
-      if (id) {
-        savedId = id;
-        get(userId, id);
-        db.prepare(`UPDATE dreams SET date=?, kind=?, content=?, mood=?, body=?, condition_note=?, updated_at=?
-                    WHERE id=?`).run(d.date, d.kind, d.content, d.mood, d.body, d.conditionNote, now, id);
-        db.prepare('DELETE FROM dream_tags WHERE dream_id = ?').run(id);
-      } else {
-        savedId = Number(db.prepare(`INSERT INTO dreams
-          (user_id, date, kind, content, mood, body, condition_note, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(userId, d.date, d.kind, d.content, d.mood, d.body, d.conditionNote, now, now).lastInsertRowid);
-      }
-      d.tags.forEach((tag, i) => db.prepare('INSERT INTO dream_tags VALUES (?, ?, ?)').run(savedId, tag, i));
-      const dropped = idsOf(db.prepare('SELECT id FROM images WHERE dream_id = ?').all(savedId))
-        .filter((x) => !d.images.includes(x));
-      dropped.forEach((x) => db.prepare('DELETE FROM images WHERE id = ?').run(x));
-      d.images.forEach((x, i) => {
-        const r = db.prepare(`UPDATE images SET dream_id = ?, position = ?
-          WHERE id = ? AND user_id = ? AND (dream_id IS NULL OR dream_id = ?)`).run(savedId, i, x, userId, savedId);
-        if (!r.changes) throw new HttpError(400, '이미지를 찾을 수 없어요. 다시 붙여 주세요.');
-      });
-      return { savedId, dropped };
+    const values: Param[] = [userId, d.date, d.kind, d.content, d.mood, d.body, d.conditionNote];
+    return db.transaction(async (tx) => {
+      const [saved] = id
+        ? await tx.query<{ id: number }>(`update dreams set date = $2, kind = $3, content = $4, mood = $5, body = $6,
+            condition_note = $7, updated_at = now() where user_id = $1 and id = $8 returning id`, [...values, id])
+        : await tx.query<{ id: number }>(`insert into dreams (user_id, date, kind, content, mood, body, condition_note)
+            values ($1, $2, $3, $4, $5, $6, $7) returning id`, values);
+      if (!saved) throw new HttpError(404, '꿈을 찾을 수 없어요.');
+      await tx.query('delete from dream_tags where dream_id = $1', [saved.id]);
+      await tx.query(`insert into dream_tags (dream_id, position, tag)
+        select $1::int, x.n, x.tag from unnest($2::text[]) with ordinality as x(tag, n)`, [saved.id, d.tags]);
+      await tx.query('delete from images where dream_id = $1 and id <> all($2::text[])', [saved.id, d.images]);
+      const attached = await tx.query(`update images i set dream_id = $1::int, position = x.n
+        from unnest($2::text[]) with ordinality as x(id, n)
+        where i.id = x.id and i.user_id = $3 and (i.dream_id is null or i.dream_id = $1::int) returning i.id`,
+      [saved.id, d.images, userId]);
+      if (attached.length !== d.images.length) throw new HttpError(400, '이미지를 찾을 수 없어요. 다시 붙여 주세요.');
+      return find(tx, userId, saved.id);
     });
-    removeFiles(dropped);
-    return get(userId, savedId);
   }
 
-  function remove(userId: number, id: number): void {
-    const { images } = get(userId, id);
-    db.prepare('DELETE FROM dreams WHERE id = ?').run(id);
-    removeFiles(images);
+  async function remove(userId: number, id: number): Promise<void> {
+    const gone = await db.query('delete from dreams where id = $1 and user_id = $2 returning id', [id, userId]);
+    if (!gone.length) throw new HttpError(404, '꿈을 찾을 수 없어요.');
   }
 
   // month: 달력 한 달치 / q: 내용·컨디션 메모·태그 검색(띄어 쓴 단어 모두 포함) / tag: 정확한 태그 / kind
-  function list(userId: number, { month, q, tag, kind }: DreamFilter): Dream[] {
-    const where = ['d.user_id = ?'];
-    const args: (string | number)[] = [userId];
+  async function list(userId: number, { month, q, tag, kind }: DreamFilter): Promise<Dream[]> {
+    const args: Param[] = [];
+    const arg = (value: Param) => `$${args.push(value)}`;
+    const where = [`d.user_id = ${arg(userId)}`];
     if (month) {
       if (!/^\d{4}-\d{2}$/.test(month)) throw new HttpError(400, '달을 다시 확인해 주세요.');
-      where.push('d.date LIKE ?');
-      args.push(`${month}-%`);
+      where.push(`d.date like ${arg(`${month}-%`)}`);
     }
-    if (kind) { where.push('d.kind = ?'); args.push(kind); }
+    if (kind) where.push(`d.kind = ${arg(kind)}`);
     if (tag) {
-      where.push('EXISTS (SELECT 1 FROM dream_tags t WHERE t.dream_id = d.id AND t.tag = ?)');
-      args.push(tag.normalize('NFC'));
+      where.push(`exists (select 1 from dream_tags t where t.dream_id = d.id and lower(t.tag) = lower(${arg(tag.normalize('NFC'))}))`);
     }
     for (const word of (q ?? '').normalize('NFC').split(/\s+/).filter(Boolean).slice(0, 10)) {
-      const like = `%${word.replace(/^#/, '').replace(/[\\%_]/g, '\\$&')}%`;
-      where.push(`(d.content LIKE ? ESCAPE '\\' OR d.condition_note LIKE ? ESCAPE '\\' OR EXISTS
-        (SELECT 1 FROM dream_tags t WHERE t.dream_id = d.id AND t.tag LIKE ? ESCAPE '\\'))`);
-      args.push(like, like, like);
+      const like = arg(`%${word.replace(/^#/, '').replace(/[\\%_]/g, '\\$&')}%`);
+      where.push(`(d.content ilike ${like} or d.condition_note ilike ${like} or exists
+        (select 1 from dream_tags t where t.dream_id = d.id and t.tag ilike ${like}))`);
     }
-    return (db.prepare(`SELECT d.* FROM dreams d WHERE ${where.join(' AND ')}
-      ORDER BY d.date DESC, d.id DESC LIMIT 500`).all(...args) as unknown as DreamRow[]).map(hydrate);
+    const rows = await db.query<DreamRow>(`${SELECT} where ${where.join(' and ')} order by d.date desc, d.id desc limit 500`, args);
+    return rows.map(toDream);
   }
 
-  const tags = (userId: number) => db.prepare(`SELECT t.tag, COUNT(*) AS count FROM dream_tags t
-    JOIN dreams d ON d.id = t.dream_id WHERE d.user_id = ?
-    GROUP BY t.tag ORDER BY count DESC, t.tag LIMIT 100`).all(userId) as unknown as TagCount[];
+  const tags = (userId: number) => db.query<TagCount>(`select min(t.tag) as tag, count(*)::int as count
+    from dream_tags t join dreams d on d.id = t.dream_id where d.user_id = $1
+    group by lower(t.tag) order by count desc, tag limit 100`, [userId]);
 
-  function addImage(userId: number, buf: Buffer): { id: string } {
+  async function addImage(userId: number, buf: Buffer): Promise<{ id: string }> {
     const mime = imageType(buf);
-    const stale = idsOf(db.prepare('SELECT id FROM images WHERE dream_id IS NULL AND created_at < ?')
-      .all(Date.now() - 7 * 86_400_000));
-    stale.forEach((x) => db.prepare('DELETE FROM images WHERE id = ?').run(x));
-    removeFiles(stale);
-    const { n } = db.prepare('SELECT COUNT(*) AS n FROM images WHERE user_id = ? AND dream_id IS NULL').get(userId) as { n: number };
+    // 올리기만 하고 일주일 넘게 저장하지 않은 이미지는 지운다.
+    await db.query("delete from images where user_id = $1 and dream_id is null and created_at < now() - interval '7 days'", [userId]);
+    const [{ n }] = await db.query<{ n: number }>('select count(*)::int as n from images where user_id = $1 and dream_id is null', [userId]);
     if (n >= 100) throw new HttpError(429, '저장하지 않은 이미지가 너무 많아요.');
     const id = randomUUID();
-    writeFileSync(fileOf(id), buf, { mode: 0o600 });
-    db.prepare('INSERT INTO images (id, user_id, mime, created_at) VALUES (?, ?, ?, ?)').run(id, userId, mime, Date.now());
+    await db.query('insert into images (id, user_id, mime, data) values ($1, $2, $3, $4)', [id, userId, mime, buf]);
     return { id };
   }
 
-  function readImage(userId: number, id: string): { mime: string; data: Buffer } {
-    const row = db.prepare('SELECT * FROM images WHERE id = ? AND user_id = ?').get(id, userId) as { id: string; mime: string } | undefined;
+  async function readImage(userId: number, id: string): Promise<{ mime: string; data: Uint8Array }> {
+    const [row] = await db.query<{ mime: string; data: Uint8Array }>('select mime, data from images where id = $1 and user_id = $2', [id, userId]);
     if (!row) throw new HttpError(404, '이미지를 찾을 수 없어요.');
-    return { mime: row.mime, data: readFileSync(fileOf(row.id)) };
+    return row;
   }
 
   return { get, save, remove, list, tags, addImage, readImage };

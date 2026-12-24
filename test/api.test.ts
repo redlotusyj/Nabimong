@@ -1,28 +1,28 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { createApp } from '../server/app.ts';
+import type { Db } from '../server/db.ts';
+import { openLocalDb } from '../server/db-local.ts';
+import { createLocalServer } from '../server/local.ts';
 import type { Mail } from '../server/mail.ts';
 import type { DreamInput } from '../shared/types.d.ts';
 
-const dataDir = mkdtempSync(join(tmpdir(), 'dream-'));
 const mails: Mail[] = [];
 const lastCode = () => mails.at(-1)?.code ?? '';
+let db: Db;
 let server: Server;
 let base: string;
 before(async () => {
-  server = createApp({ dataDir, mailer: { live: true, send: async (m) => { mails.push(m); } } });
+  db = await openLocalDb();
+  server = createLocalServer({ db, mailer: { live: true, send: async (m) => { mails.push(m); } } });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 });
 after(async () => {
   server.closeAllConnections();
   await new Promise((r) => server.close(r));
-  rmSync(dataDir, { recursive: true });
+  await db.close();
 });
 
 // 응답 모양은 각 테스트가 직접 검증하므로 json은 any로 둔다.
@@ -40,7 +40,7 @@ async function join_(email: string, password = 'password-1') {
   return (await call('POST', '/verify', { token: json.token, code: lastCode() })).cookie;
 }
 const dream = (x: Partial<DreamInput> = {}) => ({ date: '2026-12-24', kind: 'normal', content: '꿈', ...x });
-const png = Uint8Array.from(Buffer.from('89504e470d0a1a0a00', 'hex'));
+const png = Uint8Array.from(Buffer.from('89504e470d0a1a0a00ff', 'hex'));
 
 test('인증해야 가입되고, 같은 이메일은 대소문자가 달라도 거절한다', async () => {
   const { json } = await call('POST', '/signup', { email: 'a@example.com', password: 'password-1' });
@@ -89,7 +89,7 @@ test('기록, 달력, 내용·태그 검색, 수정, 삭제', async () => {
   assert.equal((await call('GET', `/images/${img}`, null, c)).status, 200);
   const edited = (await call('PUT', `/dreams/${made.id}`, dream({ content: '고침' }), c)).json;
   assert.deepEqual([edited.content, edited.tags, edited.images], ['고침', [], []]);
-  assert.deepEqual(readdirSync(join(dataDir, 'uploads')), []);
+  assert.equal((await call('GET', `/images/${img}`, null, c)).status, 404);
   assert.equal((await call('DELETE', `/dreams/${made.id}`, null, c)).status, 200);
   assert.equal(await count({}), 1);
 });
@@ -115,4 +115,35 @@ test('잘못된 입력과 외부 사이트 요청을 거절한다', async () => 
   assert.equal((await call('POST', '/images', Uint8Array.from([60, 115, 118, 103]), c)).status, 415);
   assert.equal((await call('POST', '/dreams', dream(), c, {})).status, 403);
   assert.equal((await call('GET', '/dreams')).status, 401);
+});
+
+test('이미지는 올린 그대로 돌려주고, 너무 크면 거절한다', async () => {
+  const c = await join_('image@example.com');
+  const { id } = (await call('POST', '/images', png, c)).json;
+  const res = await fetch(`${base}/images/${id}`, { headers: { Cookie: c ?? '' } });
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), png);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.equal((await call('POST', '/images', new Uint8Array(4_100_000), c)).status, 413);
+});
+
+test('태그는 대소문자를 묶어 세고, 이상한 글자에도 멈추지 않는다', async () => {
+  const c = await join_('tags@example.com');
+  await call('POST', '/dreams', dream({ tags: ['Flying'] }), c);
+  await call('POST', '/dreams', dream({ tags: ['flying'], content: '널\0문자' }), c);
+  assert.deepEqual((await call('GET', '/tags', null, c)).json.map((t: { count: number }) => t.count), [2]);
+  assert.equal((await call('GET', '/dreams?tag=FLYING', null, c)).json.length, 2);
+  assert.equal((await call('GET', '/dreams?q=%00%27%5C', null, c)).status, 200);
+  assert.equal((await call('GET', '/dreams/999999999999', null, c)).status, 404);
+});
+
+test('로그인을 여러 번 틀리면 잠시 막고, 같은 인증으로 동시에 가입해도 계정은 하나다', async () => {
+  await join_('limit@example.com');
+  const tries = [];
+  for (let i = 0; i < 11; i++) tries.push((await call('POST', '/login', { email: 'limit@example.com', password: 'nope-nope' })).status);
+  assert.deepEqual([tries[0], tries.at(-1)], [401, 429]);
+
+  const { json } = await call('POST', '/signup', { email: 'race@example.com', password: 'password-1' });
+  const code = lastCode();
+  const both = await Promise.all([1, 2].map(() => call('POST', '/verify', { token: json.token, code })));
+  assert.equal(both.filter((r) => r.status === 200).length, 1);
 });

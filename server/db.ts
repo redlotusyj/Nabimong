@@ -1,73 +1,51 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import pg from 'pg';
 
-export function openDb(dataDir: string): DatabaseSync {
-  mkdirSync(join(dataDir, 'uploads'), { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(join(dataDir, 'dreams.db'));
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-    -- 인증번호 확인 전의 가입/비밀번호 재설정 요청. 확인되어야 users에 반영된다.
-    CREATE TABLE IF NOT EXISTS pending (
-      token_hash TEXT PRIMARY KEY,
-      purpose TEXT NOT NULL CHECK (purpose IN ('signup', 'reset')),
-      email TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      code_hash TEXT NOT NULL,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      expires_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS dreams (
-      id INTEGER PRIMARY KEY,
-      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      date TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK (kind IN ('good', 'normal', 'nightmare')),
-      content TEXT NOT NULL,
-      mood INTEGER CHECK (mood BETWEEN 1 AND 5),
-      body INTEGER CHECK (body BETWEEN 1 AND 5),
-      condition_note TEXT NOT NULL DEFAULT '',
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS dreams_by_date ON dreams (user_id, date);
-    CREATE TABLE IF NOT EXISTS dream_tags (
-      dream_id INTEGER NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
-      tag TEXT NOT NULL COLLATE NOCASE,
-      position INTEGER NOT NULL,
-      PRIMARY KEY (dream_id, tag)
-    );
-    CREATE TABLE IF NOT EXISTS images (
-      id TEXT PRIMARY KEY,
-      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      dream_id INTEGER REFERENCES dreams(id) ON DELETE CASCADE,
-      mime TEXT NOT NULL,
-      position INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
-  `);
-  return db;
+export type Param = string | number | null | Buffer | string[];
+
+export interface Queryable {
+  query<T>(text: string, params?: Param[]): Promise<T[]>;
+}
+export interface Db extends Queryable {
+  // fn 안에서는 반드시 넘겨받은 tx로 질의한다.
+  transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
 }
 
-export function transaction<T>(db: DatabaseSync, fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+// Postgres의 text에는 NUL 문자를 넣을 수 없다.
+export const clean = (params: Param[] = []): Param[] =>
+  params.map((p) => (typeof p === 'string' ? p.replaceAll('\0', '') : p));
+
+// Supabase 연결. 이름 붙은 prepared statement를 쓰지 않으므로 transaction pooler(6543)에서도 동작한다.
+export function connectPostgres(connectionString: string, ca?: string): Db {
+  const url = new URL(connectionString);
+  // 주소의 sslmode가 아래 ssl 설정을 덮어쓰지 않게 한다.
+  url.searchParams.delete('sslmode');
+  const pool = new pg.Pool({
+    connectionString: url.toString(),
+    // 이 컴퓨터 안의 DB는 암호화하지 않는다. 인증서를 넣으면 상대가 정말 Supabase인지까지 확인하고, 없으면 암호화만 한다.
+    ssl: url.hostname === 'localhost' ? false : ca ? { ca: ca.replaceAll('\\n', '\n'), rejectUnauthorized: true } : { rejectUnauthorized: false },
+    max: 3,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+  });
+  pool.on('error', (e) => console.error('DB 연결 끊김:', e.message));
+  return {
+    query: async <T>(text: string, params?: Param[]) => (await pool.query(text, clean(params))).rows as T[],
+    async transaction(fn) {
+      const client = await pool.connect();
+      let broken = false;
+      try {
+        await client.query('begin');
+        const result = await fn({ query: async <T>(text: string, params?: Param[]) => (await client.query(text, clean(params))).rows as T[] });
+        await client.query('commit');
+        return result;
+      } catch (e) {
+        await client.query('rollback').catch(() => { broken = true; });
+        throw e;
+      } finally {
+        client.release(broken);
+      }
+    },
+    close: () => pool.end(),
+  };
 }

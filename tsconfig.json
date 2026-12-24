@@ -10,7 +10,8 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["server", "test", "shared"]
+  "include": ["server", "scripts", "test", "shared"]
 }
