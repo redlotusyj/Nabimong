@@ -36,25 +36,25 @@ async function call(method: string, path: string, body?: unknown, cookie?: strin
   return { status: res.status, json, cookie: res.headers.get('set-cookie')?.split(';')[0] };
 }
 async function join_(email: string, password = 'password-1') {
-  const { json } = await call('POST', '/signup', { email, password });
+  const { json } = await call('POST', '/signup', { email, password, agreed: true });
   return (await call('POST', '/verify', { token: json.token, code: lastCode() })).cookie;
 }
 const dream = (x: Partial<DreamInput> = {}) => ({ date: '2026-12-24', kind: 'normal', content: '꿈', ...x });
 const png = Uint8Array.from(Buffer.from('89504e470d0a1a0a00ff', 'hex'));
 
 test('인증해야 가입되고, 같은 이메일은 대소문자가 달라도 거절한다', async () => {
-  const { json } = await call('POST', '/signup', { email: 'a@example.com', password: 'password-1' });
+  const { json } = await call('POST', '/signup', { email: 'a@example.com', password: 'password-1', agreed: true });
   assert.equal((await call('POST', '/login', { email: 'a@example.com', password: 'password-1' })).status, 401);
   const code = lastCode();
   const wrong = code === '000000' ? '000001' : '000000';
   assert.equal((await call('POST', '/verify', { token: json.token, code: wrong })).status, 400);
   assert.equal((await call('POST', '/verify', { token: json.token, code })).status, 200);
-  assert.equal((await call('POST', '/signup', { email: 'A@Example.com', password: 'password-2' })).status, 409);
+  assert.equal((await call('POST', '/signup', { email: 'A@Example.com', password: 'password-2', agreed: true })).status, 409);
   assert.equal((await call('POST', '/login', { email: 'a@example.com', password: 'password-1' })).status, 200);
 });
 
 test('인증번호를 5번 틀리면 맞는 번호도 막는다', async () => {
-  const { json } = await call('POST', '/signup', { email: 'brute@example.com', password: 'password-1' });
+  const { json } = await call('POST', '/signup', { email: 'brute@example.com', password: 'password-1', agreed: true });
   const code = lastCode();
   for (let i = 0; i < 5; i++) await call('POST', '/verify', { token: json.token, code: 'x' });
   assert.equal((await call('POST', '/verify', { token: json.token, code })).status, 410);
@@ -142,8 +142,49 @@ test('로그인을 여러 번 틀리면 잠시 막고, 같은 인증으로 동�
   for (let i = 0; i < 11; i++) tries.push((await call('POST', '/login', { email: 'limit@example.com', password: 'nope-nope' })).status);
   assert.deepEqual([tries[0], tries.at(-1)], [401, 429]);
 
-  const { json } = await call('POST', '/signup', { email: 'race@example.com', password: 'password-1' });
+  const { json } = await call('POST', '/signup', { email: 'race@example.com', password: 'password-1', agreed: true });
   const code = lastCode();
   const both = await Promise.all([1, 2].map(() => call('POST', '/verify', { token: json.token, code })));
   assert.equal(both.filter((r) => r.status === 200).length, 1);
+});
+
+test('동의하지 않으면 가입할 수 없다', async () => {
+  const sent = mails.length;
+  assert.equal((await call('POST', '/signup', { email: 'no@example.com', password: 'password-1' })).status, 400);
+  assert.equal(mails.length, sent);
+});
+
+test('탈퇴는 비밀번호를 확인하고, 그 사람의 정보만 모두 지운다', async () => {
+  const [gone, stays] = [await join_('leave@example.com'), await join_('stay@example.com')];
+  for (const c of [gone, stays]) {
+    const img = (await call('POST', '/images', png, c)).json.id;
+    await call('POST', '/images', png, c);
+    await call('POST', '/dreams', dream({ tags: ['바다'], images: [img] }), c);
+  }
+  await call('POST', '/reset', { email: 'leave@example.com', password: 'password-2' });
+  const [{ id }] = await db.query<{ id: number }>("select id from users where email = 'leave@example.com'");
+  const rows = async () => (await db.query<{ n: number }>(`select (select count(*) from users where id = $1)
+    + (select count(*) from sessions where user_id = $1) + (select count(*) from dreams where user_id = $1)
+    + (select count(*) from images where user_id = $1) + (select count(*) from pending where email = 'leave@example.com')
+    + (select count(*) from dream_tags where dream_id not in (select id from dreams where user_id <> $1)) as n`, [id]))[0].n;
+  const before = Number(await rows());
+  assert.equal(before, 7);
+
+  assert.equal((await call('DELETE', '/me', { password: 'wrong-one' }, gone)).status, 400);
+  assert.equal((await call('DELETE', '/me', { password: 'password-1' })).status, 401);
+  assert.equal(Number(await rows()), before);
+
+  assert.equal((await call('DELETE', '/me', { password: 'password-1' }, gone)).status, 200);
+  assert.equal(Number(await rows()), 0);
+  assert.equal((await call('GET', '/me', null, gone)).status, 401);
+  assert.equal((await call('POST', '/login', { email: 'leave@example.com', password: 'password-1' })).status, 401);
+  assert.equal((await call('GET', '/dreams', null, stays)).json.length, 1);
+});
+
+test('약관과 개인정보처리방침은 로그인하지 않아도 열린다', async () => {
+  for (const [page, title] of [['terms', '이용약관'], ['privacy', '개인정보처리방침']]) {
+    const res = await fetch(new URL(`/${page}.html`, base));
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), new RegExp(`<h1>${title}</h1>`));
+  }
 });

@@ -47,3 +47,7 @@ Node 안에서 도는 Postgres(PGlite)라서 인터넷에 올렸을 때 쓰는 S
 연예인 성씨는 `dictionary/celebrities.json`에 있습니다. `names`는 첫 글자가 성인 이름, `stage`는 활동명과 본명의 성, `ambiguous`는 일상어와 겹쳐 "가수 비"처럼 직업과 함께 적었을 때만 인식하는 이름입니다.
 
 전통 해몽에서 흔히 알려진 풀이를 바탕으로 새로 쓴 내용이며, 특정 해몽 DB를 가져온 것이 아닙니다.
+
+## 약관과 개인정보처리방침
+
+`public/terms.html`과 `public/privacy.html`에 있고, 설정·로그인·가입 화면에서 열립니다. 수집하는 정보, 보관 기간, 외부 업체(Vercel, Supabase, Resend)가 바뀌면 방침의 내용과 시행일도 함께 고칩니다.

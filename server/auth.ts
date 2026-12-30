@@ -99,6 +99,7 @@ export function createAuth(db: Db, mailer: Mailer) {
   async function request(purpose: Purpose, body: JsonBody, ip: string): Promise<CodeRequest> {
     const email = parseEmail(body.email);
     const password = parsePassword(body.password);
+    if (purpose === 'signup' && body.agreed !== true) throw new HttpError(400, '나이와 이용약관을 확인하고 체크해 주세요.');
     await limit(`mail-ip:${ip}`, 20, 3_600_000);
     await limit(`mail:${email}`, 5, 3_600_000);
     const exists = Boolean(await findUser(email));
@@ -168,5 +169,18 @@ export function createAuth(db: Db, mailer: Mailer) {
 
   const logout = (token: string) => db.query('delete from sessions where token_hash = $1', [sha(token)]);
 
-  return { request, verify, login, userFor, logout, sessionSeconds: SESSION_TTL / 1000 };
+  // 회원 탈퇴. 꿈, 태그, 이미지, 로그인 정보는 users를 지울 때 함께 지워진다(on delete cascade).
+  async function withdraw({ id, email }: User, body: JsonBody): Promise<void> {
+    await limit(`withdraw:${id}`, 10, 900_000);
+    const user = await findUser(email);
+    if (!user || !(await checkPassword(String(body.password ?? '').slice(0, 200), user.password_hash))) {
+      throw new HttpError(400, '비밀번호가 맞지 않아요.');
+    }
+    await db.transaction(async (tx) => {
+      await tx.query('delete from pending where email = $1', [email]);
+      await tx.query('delete from users where id = $1', [id]);
+    });
+  }
+
+  return { request, verify, login, userFor, logout, withdraw, sessionSeconds: SESSION_TTL / 1000 };
 }

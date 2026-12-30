@@ -36,7 +36,7 @@ a { color: inherit; }
 .error { color: var(--nightmare); font-size: 15px; }
 .error:empty { display: none; }
 
-input:not([type=file], [type=date], [type=month]), .field {
+input:not([type=file], [type=date], [type=month], [type=checkbox]), .field {
   width: 100%; min-height: 48px; padding: 10px 14px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 10px;
 }
@@ -70,6 +70,12 @@ input:not([type=file], [type=date], [type=month]), .field {
 .auth img { width: 72px; height: 72px; border-radius: 17px; }
 .auth form { display: grid; gap: 14px; margin-top: 10px; }
 .auth label { display: grid; gap: 6px; font-size: 14px; color: var(--dim); }
+/* 앞의 .auth label보다 뒤에 두어 한 줄로 놓는다. */
+.auth label.check { grid-template-columns: auto 1fr; align-items: start; gap: 10px; min-height: 32px; color: var(--text); }
+.auth .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--lamp); }
+.auth .check a { display: inline; }
+.policies { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.auth .policies { font-size: 14px; }
 .auth input { color: var(--text); font-size: 16px; }
 .auth input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
 .auth .links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 16px; }
@@ -154,6 +160,8 @@ mark { background: none; color: var(--lamp); font-weight: 700; }
 .settings { display: grid; gap: 28px; }
 .settings fieldset + .dim { margin-top: 10px; }
 .settings .quiet { justify-self: start; }
+.settings .inside label { display: grid; gap: 6px; margin: 0; }
+.danger { color: var(--nightmare); }
 
 /* 꿈 하나 */
 .detail { display: grid; gap: 20px; }
@@ -187,3 +195,25 @@ dialog.draw[open] { display: flex; flex-direction: column; align-items: center; 
 a.chip { text-decoration: none; }
 a.link { display: inline-flex; align-items: center; }
 section > h2 + .list { margin-top: 10px; }
+
+/* 약관과 방침 */
+.doc { display: grid; gap: 14px; padding-bottom: calc(var(--bottom) + 48px); }
+.doc > * { min-width: 0; }
+.doc .link { justify-self: start; }
+.doc h2 { margin-top: 18px; }
+.doc ol, .doc ul { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
+.doc table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.doc th, .doc td { padding: 10px 12px; text-align: left; vertical-align: top; }
+.doc th { background: var(--raised); font-weight: 700; }
+.doc tr + tr td { border-top: 1px solid var(--line); }
+/* 휴대폰에서는 옆으로 밀지 않아도 되게 한 줄을 카드 하나로 쌓는다. */
+@media (max-width: 599px) {
+  .doc thead { display: none; }
+  .doc table, .doc tbody, .doc tr, .doc td { display: block; }
+  .doc table { font-size: 15px; }
+  .doc tr { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+  .doc tr + tr { margin-top: 10px; }
+  .doc td, .doc tr + tr td { padding: 0; border: 0; }
+  .doc td + td { margin-top: 8px; }
+  .doc td::before { content: attr(data-label); display: block; font-size: 13px; color: var(--dim); }
+}

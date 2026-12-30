@@ -28,6 +28,10 @@ const mark = (kind: Kind) => h('span', { class: `mark ${kind}`, 'aria-hidden': '
 const kindLabel = (kind: Kind) => h('span', { class: 'kind' }, mark(kind), KIND[kind]);
 const imageUrl = (id: string) => `/api/images/${id}`;
 
+// 가입하면서 읽을 때 적던 내용이 사라지지 않도록 새 창으로 열 수 있게 한다.
+const policy = (name: 'terms' | 'privacy', newTab = false) =>
+  h('a', { class: 'link', href: `/${name}.html`, target: newTab ? '_blank' : null }, name === 'terms' ? '이용약관' : '개인정보처리방침');
+
 /* ---------- 가입·로그인 ---------- */
 function authView(mode: AuthMode = 'login', email = '') {
   tabs.hidden = true;
@@ -42,6 +46,7 @@ function authView(mode: AuthMode = 'login', email = '') {
     type: 'password', name: 'password', required: true, minlength: mode === 'login' ? null : 8,
     autocomplete: mode === 'login' ? 'current-password' : 'new-password',
   });
+  const agree = (...label: Child[]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', required: true }), h('span', {}, label));
   const button = h('button', { class: 'primary' }, copy[1]);
   const go = (m: AuthMode, label: string) => h('button', { type: 'button', class: 'link', onclick: () => authView(m, mail.value) }, label);
   view.replaceChildren(h('div', { class: 'auth' },
@@ -52,7 +57,8 @@ function authView(mode: AuthMode = 'login', email = '') {
         button.disabled = true;
         error.textContent = '';
         try {
-          const body = { email: mail.value, password: pass.value };
+          // 체크하지 않으면 브라우저가 보내기 전에 막는다. 서버도 agreed를 다시 확인한다.
+          const body = { email: mail.value, password: pass.value, ...(mode === 'signup' && { agreed: true }) };
           if (mode === 'login') { me = await api<Account>('POST', '/login', body); enter(); }
           else codeView(mode, mail.value.trim(), await api<CodeRequest>('POST', `/${mode}`, body));
         } catch (err) { error.textContent = messageOf(err); button.disabled = false; }
@@ -60,8 +66,13 @@ function authView(mode: AuthMode = 'login', email = '') {
     },
     h('label', {}, '이메일', mail),
     h('label', {}, mode === 'login' ? '비밀번호' : '비밀번호 (8자 이상)', pass),
+    mode === 'signup' && [
+      agree('만 14세 이상이에요. (필수)'),
+      agree(policy('terms', true), '에 동의하고, ', policy('privacy', true), '을 확인했어요. (필수)'),
+    ],
     error, button),
-    h('div', { class: 'links' }, mode === 'login' ? [go('signup', '처음이에요, 가입하기'), go('reset', '비밀번호를 잊었어요')] : go('login', '로그인으로 돌아가기'))));
+    h('div', { class: 'links' }, mode === 'login' ? [go('signup', '처음이에요, 가입하기'), go('reset', '비밀번호를 잊었어요')] : go('login', '로그인으로 돌아가기')),
+    mode === 'login' && h('div', { class: 'policies' }, policy('terms'), policy('privacy'))));
 }
 
 function codeView(mode: AuthMode, email: string, { token, mailSent }: CodeRequest) {
@@ -367,17 +378,46 @@ const settingsView: View = () => {
     h('h1', {}, '설정'),
     h('div', {}, choices<ThemeChoice>('화면', [['auto', '자동'], ['dark', '항상 밤'], ['light', '항상 낮']], window.theme.get, (v) => { window.theme.set(v); explain(); }), hint),
     h('div', {}, h('p', { class: 'label' }, '로그인한 계정'), h('p', {}, me?.email)),
-    h('button', { type: 'button', class: 'quiet', onclick: logout }, '로그아웃')));
+    h('button', { type: 'button', class: 'quiet', onclick: logout }, '로그아웃'),
+    h('div', {}, h('p', { class: 'label' }, '약관과 정책'), h('div', { class: 'policies' }, policy('terms'), policy('privacy'))),
+    withdrawal()));
 };
+
+function withdrawal() {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const button = h('button', { class: 'quiet danger' }, '탈퇴하고 모두 지우기');
+  return h('details', {}, h('summary', {}, '회원 탈퇴'), h('form', {
+    class: 'inside',
+    onsubmit: async (e: SubmitEvent) => {
+      e.preventDefault();
+      if (!confirm('정말 탈퇴할까요? 계정과 모든 꿈, 그림이 바로 지워지고 되돌릴 수 없어요.')) return;
+      button.disabled = true;
+      error.textContent = '';
+      try {
+        await api('DELETE', '/me', { password: pass.value });
+        signedOut();
+        toast('탈퇴했어요. 기록을 모두 지웠어요.');
+      } catch (err) { error.textContent = messageOf(err); button.disabled = false; }
+    },
+  },
+  h('p', {}, '계정과 지금까지 적은 꿈, 태그, 그림을 모두 지워요. 되돌릴 수 없어요.'),
+  h('label', { class: 'label' }, '확인을 위해 비밀번호를 적어 주세요', pass),
+  error, button));
+}
+
+function signedOut() {
+  localStorage.removeItem(DRAFT);
+  me = null;
+  history.replaceState(null, '', '#/write');
+  route();
+}
 
 async function logout() {
   if (readDraft() && !confirm('적다 만 꿈이 있어요. 로그아웃하면 지워져요. 계속할까요?')) return;
   try {
     await api('POST', '/logout');
-    localStorage.removeItem(DRAFT);
-    me = null;
-    history.replaceState(null, '', '#/write');
-    route();
+    signedOut();
   } catch (err) { toast(messageOf(err)); }
 }
 

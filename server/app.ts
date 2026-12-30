@@ -74,6 +74,10 @@ export function createApi({ db, mailer, secureCookie = false, trustProxy = false
     if (!user) throw new HttpError(401, '로그인이 필요해요.');
     const route = `${method} ${path}`;
     if (route === 'GET /me') return send({ email: user.email });
+    if (route === 'DELETE /me') {
+      await auth.withdraw(user, await readJson(req));
+      return send({}, { 'Set-Cookie': cookie('', 0) });
+    }
     if (route === 'GET /tags') return send(await dreams.tags(user.id));
     if (route === 'GET /dreams') return send(await dreams.list(user.id, Object.fromEntries(url.searchParams)));
     if (route === 'POST /dreams') return send(withReading(await dreams.save(user.id, null, await readJson(req))));
