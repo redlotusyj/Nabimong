@@ -9,6 +9,7 @@ const MAX_IMAGES = 8;
 
 interface DreamRow {
   id: number;
+  createdAt: string;
   date: string;
   kind: Kind;
   content: string;
@@ -68,7 +69,7 @@ function parseDream(body: JsonBody): DreamInput {
   };
 }
 
-const SELECT = `select d.id, d.date, d.kind, d.content, d.mood, d.body, d.condition_note,
+const SELECT = `select d.id, d.date, d.kind, d.content, d.mood, d.body, d.condition_note, to_json(d.created_at) as "createdAt",
   coalesce((select json_agg(t.tag order by t.position) from dream_tags t where t.dream_id = d.id), '[]') as tags,
   coalesce((select json_agg(i.id order by i.position) from images i where i.dream_id = d.id), '[]') as images
   from dreams d`;

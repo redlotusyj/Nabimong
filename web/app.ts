@@ -32,6 +32,13 @@ const parse = (s: string) => new Date(`${s}T00:00:00`);
 const day = (s: string) => parse(s).toLocaleDateString('ko-KR', {
   ...(s.slice(0, 4) !== today().slice(0, 4) && { year: 'numeric' }), month: 'long', day: 'numeric', weekday: 'long',
 });
+// 처음 기록한 때를 보는 사람의 시간대로 보여 준다. 꿈꾼 날과 다른 날에 적었으면 날짜도 붙인다.
+const recorded = (d: Dream) => {
+  const at = new Date(d.createdAt);
+  const time = at.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  const date = iso(at) === d.date ? '' : `${at.toLocaleDateString('ko-KR', { ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }), month: 'long', day: 'numeric' })} `;
+  return h('time', { class: 'dim', datetime: d.createdAt }, `${date}${time}에 기록`);
+};
 const mark = (kind: Kind) => h('span', { class: `mark ${kind}`, 'aria-hidden': 'true' });
 const kindLabel = (kind: Kind) => h('span', { class: 'kind' }, mark(kind), KIND[kind]);
 const imageUrl = (id: string) => `/api/images/${id}`;
@@ -141,7 +148,7 @@ async function joinView(isCurrent: () => boolean) {
   if (!isCurrent()) return;
   view.replaceChildren(h('div', { class: 'auth' },
     h('img', { src: '/icon.png', alt: '' }), h('h1', {}, '가입하기'),
-    h('p', { class: 'dim' }, `${email} 계정으로 가입해요.`),
+    h('p', { class: 'dim' }, `${email} 계정으로 새로 가입해요. 이미 다른 이메일로 가입했다면, 그 이메일로 로그인한 뒤 설정에서 Google을 연결해 주세요.`),
     authForm('가입 완료', async () => { me = await api<Account>('POST', '/join', { agreed: true }); enter(); }, agreements()),
     h('div', { class: 'links' }, h('button', { type: 'button', class: 'link', onclick: () => { history.replaceState(null, '', '#/write'); authView(); } }, '로그인으로 돌아가기'))));
 }
@@ -205,9 +212,10 @@ const writeView: View = async (isCurrent, id, params) => {
   });
 
   const voiceHint = h('p', { class: 'dim voice', role: 'status' });
-  const voice = h('button', { type: 'button', class: 'quiet', 'aria-pressed': 'false', onclick: () => (listening ? listening.stop() : startVoice()) }, '말로 적기');
+  const voiceLabel = h('span', {}, '말로 적기');
+  const voice = h('button', { type: 'button', class: 'quiet', 'aria-pressed': 'false', onclick: () => (listening ? listening.stop() : startVoice()) }, h('span', { class: 'mic', 'aria-hidden': 'true' }), voiceLabel);
   const paintVoice = (on: boolean, hint: string) => {
-    voice.textContent = on ? '그만 말하기' : '말로 적기';
+    voiceLabel.textContent = on ? '그만 말하기' : '말로 적기';
     voice.setAttribute('aria-pressed', String(on));
     text.readOnly = on; // 듣는 동안 고치면 다음 말이 덮어쓴다.
     voiceHint.textContent = hint;
@@ -311,7 +319,7 @@ const writeView: View = async (isCurrent, id, params) => {
   h('div', { class: 'paper' }, text, thumbs, voiceHint, h('div', { class: 'tools' },
     voice,
     h('button', { type: 'button', class: 'quiet', onclick: async () => { const b = await openDrawing(); if (b) attach(b); } }, '그림 그리기'),
-    h('label', { class: 'quiet' }, '사진 붙이기', file))),
+    h('label', { class: 'quiet' }, '이미지 첨부', file))),
   choices('어떤 꿈이었나요?', KINDS.map(([v]): [Kind, Child] => [v, kindLabel(v)]), () => d.kind, (v) => { d.kind = v; keep(); }),
   h('div', { class: 'tagbox' }, picked, tagInput, suggested),
   h('details', { open: Boolean(d.mood || d.body || d.conditionNote) }, h('summary', {}, '전날 컨디션'), h('div', { class: 'inside' },
@@ -338,7 +346,7 @@ function dreamList(dreams: Dream[], words: string[] = []) {
     const excerpt = Number.isFinite(at) && at > 40 ? `…${d.content.slice(at - 20)}` : d.content;
     return h('li', {}, h('a', { href: `#/dream/${d.id}` },
       h('div', { class: 'body' },
-        h('div', { class: 'meta' }, day(d.date), kindLabel(d.kind)),
+        h('div', { class: 'meta' }, day(d.date), kindLabel(d.kind), recorded(d)),
         h('p', { class: 'excerpt' }, d.content ? highlight(excerpt.slice(0, 300), words) : '그림으로 남긴 꿈'),
         d.tags.length > 0 && h('p', { class: 'dim' }, highlight(d.tags.map((t) => `#${t}`).join(' '), words))),
       d.images[0] && h('img', { src: imageUrl(d.images[0]), alt: '', loading: 'lazy' })));
@@ -436,14 +444,45 @@ const searchView: View = async (isCurrent, _id, params) => {
     oninput: () => { state.q = input.value; clearTimeout(timer); timer = setTimeout(() => isCurrent() && find(), 250); },
   });
   view.replaceChildren(h('div', { class: 'search' },
-    h('div', { class: 'topline' }, h('h1', {}, '찾기'), h('a', { class: 'link', href: '#/settings' }, '설정')),
+    h('h1', {}, '찾기'),
     input, toggles(KINDS.map(([v]) => [v, kindLabel(v)]), 'kind'),
     known.length > 0 && toggles(known.slice(0, 30).map((t) => [t.tag, `#${t.tag} ${t.count}`]), 'tag'), results));
   await find();
 };
 
 /* ---------- 설정 ---------- */
-const settingsView: View = () => {
+const LINK_NOTICE: Record<string, string> = {
+  linked: 'Google 계정을 연결했어요. 이제 Google로도 로그인할 수 있어요.',
+  cancelled: 'Google 연결을 취소했어요.',
+  failed: 'Google 계정을 연결하지 못했어요. 잠시 후 다시 해 주세요.',
+  taken: '고른 Google 계정으로 만든 다른 나비몽 계정이 있어요. 그 계정으로 로그인해 탈퇴한 뒤 다시 연결해 주세요. 탈퇴하면 그 계정의 꿈은 지워져요.',
+};
+
+function googleLink(result: string) {
+  const notice = h('p', { class: result === 'linked' ? 'dim' : 'error', role: 'status' }, LINK_NOTICE[result] ?? '');
+  const unlink = async () => {
+    if (!confirm('Google 연결을 끊을까요? 앞으로는 이메일과 비밀번호로 로그인해야 해요.')) return;
+    try {
+      await api('DELETE', '/google');
+      me = { ...me!, hasGoogle: false };
+      toast('Google 연결을 끊었어요.');
+      route();
+    } catch (err) { toast(messageOf(err)); }
+  };
+  return h('div', { class: 'link-google' }, h('p', { class: 'label' }, 'Google 로그인'),
+    me?.hasGoogle
+      ? [h('p', {}, '연결되어 있어요.'), me.hasPassword && h('button', { type: 'button', class: 'quiet', onclick: unlink }, '연결 끊기')]
+      : [h('p', { class: 'dim' }, '연결하면 이메일 주소가 달라도 Google로 이 계정에 로그인할 수 있어요.'),
+        h('a', { class: 'quiet', href: '/api/google?link' }, h('img', { src: '/google.svg', alt: '' }), 'Google 계정 연결하기')],
+    notice);
+}
+
+const settingsView: View = async (isCurrent, _id, params) => {
+  const { google } = await options;
+  if (!isCurrent()) return;
+  const result = params.get('google') ?? '';
+  // 새로고침해도 안내가 다시 나오지 않게 한다.
+  if (result) history.replaceState(null, '', '#/settings');
   const hint = h('p', { class: 'dim', 'aria-live': 'polite' });
   const explain = () => {
     hint.textContent = {
@@ -458,6 +497,7 @@ const settingsView: View = () => {
     h('div', {}, choices<ThemeChoice>('화면', [['auto', '자동'], ['dark', '항상 밤'], ['light', '항상 낮']], window.theme.get, (v) => { window.theme.set(v); explain(); }), hint),
     h('div', {}, h('p', { class: 'label' }, '로그인한 계정'), h('p', {}, me?.email)),
     h('button', { type: 'button', class: 'quiet', onclick: logout }, '로그아웃'),
+    (google || me?.hasGoogle) && googleLink(result),
     h('div', {}, h('p', { class: 'label' }, '약관과 정책'), h('div', { class: 'policies' }, policy('terms'), policy('privacy'))),
     withdrawal()));
 };
@@ -510,7 +550,7 @@ const detailView: View = async (isCurrent, id) => {
   if (!isCurrent()) return;
   const condition = [d.mood && `기분 ${MOODS[d.mood - 1]}`, d.body && `몸 상태 ${BODIES[d.body - 1]}`, d.conditionNote].filter(Boolean);
   view.replaceChildren(h('article', { class: 'detail' },
-    h('header', {}, h('h1', {}, day(d.date)), kindLabel(d.kind)),
+    h('header', {}, h('h1', {}, day(d.date)), kindLabel(d.kind), recorded(d)),
     d.content && h('p', { class: 'content' }, d.content),
     d.images.length > 0 && h('div', { class: 'pics' }, d.images.map((img, i) => h('img', { src: imageUrl(img), alt: `꿈 이미지 ${i + 1}` }))),
     d.tags.length > 0 && h('div', { class: 'chips' }, d.tags.map((t) => h('a', { class: 'chip', href: `#/search?${new URLSearchParams({ tag: t })}` }, `#${t}`))),

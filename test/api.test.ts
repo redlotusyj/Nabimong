@@ -92,6 +92,7 @@ test('기록, 달력, 내용·태그 검색, 수정, 삭제', async () => {
   }), c)).json;
   assert.deepEqual(made.tags, ['무서움', '뱀']);
   assert.equal(made.interpretations[0].id, 'snake');
+  assert.ok(Math.abs(Date.now() - Date.parse(made.createdAt)) < 60_000, '기록한 시간을 함께 준다');
   await call('POST', '/dreams', dream({ date: '2026-11-30', content: '바다에서 놀았다', tags: ['바다'] }), c);
   const count = async (qs: Record<string, string>) => (await call('GET', `/dreams?${new URLSearchParams(qs)}`, null, c)).json.length;
   assert.equal(await count({ month: '2026-12' }), 1);
@@ -104,6 +105,7 @@ test('기록, 달력, 내용·태그 검색, 수정, 삭제', async () => {
   assert.equal((await call('GET', `/images/${img}`, null, c)).status, 200);
   const edited = (await call('PUT', `/dreams/${made.id}`, dream({ content: '고침' }), c)).json;
   assert.deepEqual([edited.content, edited.tags, edited.images], ['고침', [], []]);
+  assert.equal(edited.createdAt, made.createdAt, '고쳐도 처음 기록한 시간은 그대로다');
   assert.equal((await call('GET', `/images/${img}`, null, c)).status, 404);
   assert.equal((await call('DELETE', `/dreams/${made.id}`, null, c)).status, 200);
   assert.equal(await count({}), 1);
@@ -205,15 +207,15 @@ test('약관과 개인정보처리방침은 로그인하지 않아도 열린다'
 });
 
 /* Google 로그인 */
-async function google(profile: Record<string, unknown>, change: (sent: { state: string; cookie: string }) => { state: string; cookie: string } = (x) => x) {
-  const start = await fetch(`${base}/google`, { redirect: 'manual' });
+async function google(profile: Record<string, unknown>, change: (sent: { state: string; cookie: string }) => { state: string; cookie: string } = (x) => x, link?: string) {
+  const start = await fetch(`${base}/google${link ? '?link' : ''}`, { redirect: 'manual' });
   const asked = new URL(start.headers.get('location')!).searchParams;
   assert.equal(asked.get('redirect_uri'), `${base}/google/callback`);
   claims = {
     iss: 'https://accounts.google.com', aud: 'id', exp: Date.now() / 1000 + 60, nonce: asked.get('nonce'), email_verified: true, ...profile,
   };
   const { state, cookie } = change({ state: asked.get('state')!, cookie: start.headers.getSetCookie()[0].split(';')[0] });
-  const res = await fetch(`${base}/google/callback?${new URLSearchParams({ code: 'c', state })}`, { redirect: 'manual', headers: { Cookie: cookie } });
+  const res = await fetch(`${base}/google/callback?${new URLSearchParams({ code: 'c', state })}`, { redirect: 'manual', headers: { Cookie: link ? `${cookie}; ${link}` : cookie } });
   const cookies = res.headers.getSetCookie().map((c) => c.split(';')[0]);
   return { to: res.headers.get('location'), sid: cookies.find((c) => /^sid=./.test(c)), joining: cookies.find((c) => /^joining=./.test(c)) };
 }
@@ -225,7 +227,7 @@ test('Google로 처음 오면 동의해야 가입되고, 다음부터는 바로 
   assert.deepEqual((await call('GET', '/join', null, first.joining)).json, { email: 'new@gmail.com' });
   assert.equal((await call('POST', '/join', {}, first.joining)).status, 400);
   assert.equal((await call('POST', '/join', { agreed: true })).status, 410);
-  assert.deepEqual((await call('POST', '/join', { agreed: true }, first.joining)).json, { email: 'new@gmail.com', hasPassword: false });
+  assert.deepEqual((await call('POST', '/join', { agreed: true }, first.joining)).json, { email: 'new@gmail.com', hasPassword: false, hasGoogle: true });
   assert.equal((await call('POST', '/join', { agreed: true }, first.joining)).status, 410);
 
   const again = await google({ ...me, email: 'renamed@gmail.com' });
@@ -240,7 +242,7 @@ test('Google로 처음 오면 동의해야 가입되고, 다음부터는 바로 
 test('이메일로 가입한 계정은 Google이 관리하는 주소일 때만 이어 준다', async () => {
   await join_('same@gmail.com');
   const linked = await google({ sub: 'g-2', email: 'same@gmail.com' });
-  assert.deepEqual((await call('GET', '/me', null, linked.sid)).json, { email: 'same@gmail.com', hasPassword: true });
+  assert.deepEqual((await call('GET', '/me', null, linked.sid)).json, { email: 'same@gmail.com', hasPassword: true, hasGoogle: true });
   assert.equal((await google({ sub: 'g-3', email: 'same@gmail.com' })).to, '/#/google/taken');
   await join_('same@example.com');
   assert.equal((await google({ sub: 'g-4', email: 'same@example.com' })).to, '/#/google/taken');
@@ -257,4 +259,29 @@ test('위조됐거나 다른 곳에서 시작한 Google 로그인은 받지 않�
   assert.equal((await google(me, (x) => ({ ...x, state: 'x' }))).to, '/#/google/failed');
   assert.deepEqual((await call('GET', '/options')).json, { google: true });
   assert.equal(createGoogle({}), null);
+});
+
+test('설정에서 주소가 다른 Google 계정을 연결하고 끊는다', async () => {
+  const link = (sub: string, sid: string) => google({ sub, email: `${sub}@gmail.com` }, undefined, sid);
+  const [a, b] = [(await join_('link-a@example.com'))!, (await join_('link-b@example.com'))!];
+  assert.equal((await link('g-10', a)).to, '/#/settings?google=linked');
+  assert.equal((await link('g-10', a)).to, '/#/settings?google=linked', '같은 계정을 다시 골라도 괜찮다');
+  const viaGoogle = await google({ sub: 'g-10', email: 'g-10@gmail.com' });
+  assert.deepEqual((await call('GET', '/me', null, viaGoogle.sid)).json, { email: 'link-a@example.com', hasPassword: true, hasGoogle: true });
+
+  assert.equal((await link('g-10', b)).to, '/#/settings?google=taken');
+  assert.equal((await link('g-11', a)).to, '/#/settings?google=taken', '이미 연결된 계정을 말없이 바꾸지 않는다');
+  assert.equal((await link('g-11', 'sid=nobody')).to, '/#/settings?google=failed');
+  assert.equal((await call('GET', '/me', null, b)).json.hasGoogle, false);
+
+  assert.equal((await call('DELETE', '/google', null, a)).status, 200);
+  assert.equal((await google({ sub: 'g-10', email: 'g-10@gmail.com' })).to, '/#/google/join');
+  assert.equal((await link('g-10', b)).to, '/#/settings?google=linked');
+});
+
+test('Google로만 가입한 계정은 비밀번호가 없으면 연결을 끊을 수 없다', async () => {
+  const { joining } = await google({ sub: 'g-12', email: 'only@gmail.com' });
+  const sid = (await call('POST', '/join', { agreed: true }, joining)).cookie;
+  assert.equal((await call('DELETE', '/google', null, sid)).status, 400);
+  assert.equal((await google({ sub: 'g-12', email: 'only@gmail.com' })).to, '/#/write');
 });

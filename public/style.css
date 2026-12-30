@@ -57,7 +57,9 @@ input:not([type=file], [type=date], [type=month], [type=checkbox]), .field {
   flex: 0 1 200px; height: var(--tabs); display: grid; place-items: center;
   text-decoration: none; color: var(--dim);
 }
-#tabs a[aria-current] { color: var(--lamp); font-weight: 700; }
+#tabs svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#tabs a[aria-current] { color: var(--lamp); }
+#tabs a[aria-current] svg { stroke-width: 2.4; }
 #toast {
   position: fixed; left: 50%; bottom: calc(var(--tabs) + var(--bottom) + 16px); transform: translateX(-50%);
   z-index: 20; width: max-content; max-width: calc(100% - 40px); padding: 10px 16px; border-radius: 10px;
@@ -105,6 +107,8 @@ input:not([type=file], [type=date], [type=month], [type=checkbox]), .field {
 .paper .tools > * { display: inline-flex; align-items: center; justify-content: center; flex: 1; cursor: pointer; }
 .paper .tools > button[aria-pressed] { flex-basis: 100%; }
 .paper .tools > [aria-pressed=true] { border-color: var(--lamp); color: var(--lamp); font-weight: 700; }
+/* 글자색을 따라가도록 그림을 틀로 쓴다. */
+.mic { display: inline-block; width: 20px; height: 20px; margin-right: 6px; vertical-align: -4px; background: currentColor; -webkit-mask: url(/mic.svg) center / contain no-repeat; mask: url(/mic.svg) center / contain no-repeat; }
 .paper .voice { padding: 0 16px 12px; }
 .paper .voice:empty { display: none; }
 .paper input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
@@ -158,7 +162,7 @@ details .inside { display: grid; gap: 18px; padding: 4px 0 20px; }
 .list li { border-top: 1px solid var(--line); }
 .list a { display: flex; gap: 14px; padding: 14px 0; text-decoration: none; }
 .list .body { flex: 1; min-width: 0; }
-.list .meta { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
+.list .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 14px; color: var(--dim); }
 .list .excerpt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .list img { width: 60px; height: 60px; object-fit: cover; border-radius: 8px; }
 mark { background: none; color: var(--lamp); font-weight: 700; }
@@ -170,12 +174,18 @@ mark { background: none; color: var(--lamp); font-weight: 700; }
 /* 설정 */
 .settings { display: grid; gap: 28px; }
 .settings fieldset + .dim { margin-top: 10px; }
+.link-google { display: grid; gap: 10px; justify-items: start; }
+.link-google .label { margin: 0; }
+.link-google a { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+.link-google img { width: 18px; height: 18px; }
+.link-google p:empty { display: none; }
 .settings .quiet { justify-self: start; }
 .settings .inside label { display: grid; gap: 6px; margin: 0; }
 .danger { color: var(--nightmare); }
 
 /* 꿈 하나 */
 .detail { display: grid; gap: 20px; }
+.detail time { margin-left: 10px; }
 .detail .content { font-size: 18px; line-height: 1.8; white-space: pre-wrap; }
 .detail .pics { display: grid; gap: 12px; }
 .detail .pics img { display: block; max-width: 100%; max-height: 75vh; border-radius: 10px; }

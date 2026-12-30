@@ -15,6 +15,7 @@ export interface DreamInput {
 
 export interface Dream extends DreamInput {
   id: number;
+  createdAt: string;
 }
 
 export interface Interpretation {
@@ -38,6 +39,7 @@ export interface Account {
   email: string;
   // Google로만 가입했으면 false.
   hasPassword: boolean;
+  hasGoogle: boolean;
 }
 
 export interface CodeRequest {

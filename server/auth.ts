@@ -71,7 +71,7 @@ function parsePassword(value: unknown): string {
   return value;
 }
 
-const ACCOUNT = 'id, email, password_hash is not null as "hasPassword"';
+const ACCOUNT = 'id, email, password_hash is not null as "hasPassword", google_sub is not null as "hasGoogle"';
 const EXPIRED = '시간이 지나 이어서 할 수 없어요. 처음부터 다시 해 주세요.';
 const TAKEN = '이미 가입된 이메일이에요. 로그인해 주세요.';
 
@@ -185,6 +185,20 @@ export function createAuth(db: Db, mailer: Mailer) {
     return { token };
   }
 
+  // 로그인한 사람이 고른 Google 계정을 이어 준다. 본인이 양쪽에 모두 로그인했으므로 이메일이 달라도 된다.
+  async function linkGoogle(user: User, { sub }: GoogleProfile): Promise<void> {
+    const [linked] = await db.query(`update users set google_sub = $2
+      where id = $1 and (google_sub is null or google_sub = $2)
+        and not exists (select 1 from users other where other.google_sub = $2 and other.id <> $1) returning id`, [user.id, sub]);
+    if (!linked) throw new HttpError(409, '이미 다른 계정에 연결된 Google 계정이에요.');
+  }
+
+  async function unlinkGoogle(user: User): Promise<void> {
+    // 비밀번호가 없으면 Google이 유일한 로그인 방법이라 끊지 않는다.
+    const [left] = await db.query('update users set google_sub = null where id = $1 and password_hash is not null returning id', [user.id]);
+    if (!left) throw new HttpError(400, '비밀번호를 먼저 정해야 연결을 끊을 수 있어요.');
+  }
+
   async function joining(token: string): Promise<{ email: string }> {
     const [row] = await db.query<{ email: string }>(`select email from pending
       where token_hash = $1 and purpose = 'google' and expires_at > now()`, [sha(token)]);
@@ -241,5 +255,5 @@ export function createAuth(db: Db, mailer: Mailer) {
     });
   }
 
-  return { limit, request, verify, finish, google, joining, join, login, userFor, logout, withdraw, sessionSeconds: SESSION_TTL / 1000 };
+  return { limit, request, verify, finish, google, linkGoogle, unlinkGoogle, joining, join, login, userFor, logout, withdraw, sessionSeconds: SESSION_TTL / 1000 };
 }

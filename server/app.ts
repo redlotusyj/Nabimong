@@ -9,6 +9,7 @@ import type { Mailer } from './mail.ts';
 
 // Vercel 함수가 받을 수 있는 요청 크기(4.5MB)보다 작게 둔다.
 const MAX_UPLOAD = 4_000_000;
+const LINK = 'link-';
 
 async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -63,7 +64,7 @@ export function createApi({ db, mailer, google = null, secureCookie = false, tru
     const ip = String((trustProxy && req.headers['x-real-ip']) || req.socket.remoteAddress);
     const readCookie = (name: string) => new RegExp(`(?:^|;\\s*)${name}=([\\w-]+)`).exec(req.headers.cookie ?? '')?.[1] ?? '';
     const sid = readCookie('sid');
-    const account = ({ email, hasPassword }: Account): Account => ({ email, hasPassword });
+    const account = ({ email, hasPassword, hasGoogle }: Account): Account => ({ email, hasPassword, hasGoogle });
     const signIn = ({ user, session }: SignedIn) =>
       send(account(user), { 'Set-Cookie': [cookie(session, auth.sessionSeconds), cookie('', 0, 'joining')] });
     const redirect = (to: string, cookies: string[]) => {
@@ -76,26 +77,36 @@ export function createApi({ db, mailer, google = null, secureCookie = false, tru
       // Google에 등록한 주소와 다르면 Google이 거절하므로, 접속한 주소를 그대로 써도 된다.
       const redirectUri = `${secureCookie ? 'https' : 'http'}://${req.headers.host}/api/google/callback`;
       if (path === '/google') {
-        const secret = newToken();
+        // 설정에서 시작한 연결인지도 쿠키에 함께 둔다. state가 여기서 나오므로 중간에 바꿀 수 없다.
+        const secret = (url.searchParams.has('link') ? LINK : '') + newToken();
         return redirect(google.startUrl(secret, redirectUri), [cookie(secret, 600, 'google')]);
       }
       if (path === '/google/callback') {
         const used = cookie('', 0, 'google');
         const secret = readCookie('google');
         const code = url.searchParams.get('code');
+        const linking = secret.startsWith(LINK);
+        const back = (result: string) => redirect(linking ? `/#/settings?google=${result}` : `/#/google/${result}`, [used]);
         // 이 브라우저에서 시작한 로그인이 아니면 받지 않는다.
         if (!code || !google.matches(secret, url.searchParams.get('state') ?? '')) {
-          return redirect(`/#/google/${url.searchParams.get('error') === 'access_denied' ? 'cancelled' : 'failed'}`, [used]);
+          return back(url.searchParams.get('error') === 'access_denied' ? 'cancelled' : 'failed');
         }
         try {
           await auth.limit(`google-ip:${ip}`, 50, 900_000);
-          const result = await auth.google(await google.profile(code, secret, redirectUri));
+          const profile = await google.profile(code, secret, redirectUri);
+          if (linking) {
+            const user = await auth.userFor(sid);
+            if (!user) return back('failed');
+            await auth.linkGoogle(user, profile);
+            return back('linked');
+          }
+          const result = await auth.google(profile);
           return 'token' in result
             ? redirect('/#/google/join', [used, cookie(result.token, 1800, 'joining')])
             : redirect('/#/write', [used, cookie(result.session, auth.sessionSeconds)]);
         } catch (e) {
           if (!(e instanceof HttpError)) console.error('Google 로그인 실패:', e instanceof Error ? e.message : e);
-          return redirect(`/#/google/${e instanceof HttpError && e.status === 409 ? 'taken' : 'failed'}`, [used]);
+          return back(e instanceof HttpError && e.status === 409 ? 'taken' : 'failed');
         }
       }
     }
@@ -119,6 +130,7 @@ export function createApi({ db, mailer, google = null, secureCookie = false, tru
       await auth.withdraw(user, await readJson(req));
       return send({}, { 'Set-Cookie': cookie('', 0) });
     }
+    if (route === 'DELETE /google') { await auth.unlinkGoogle(user); return send({}); }
     if (route === 'GET /tags') return send(await dreams.tags(user.id));
     if (route === 'GET /dreams') return send(await dreams.list(user.id, Object.fromEntries(url.searchParams)));
     if (route === 'POST /dreams') return send(withReading(await dreams.save(user.id, null, await readJson(req))));
