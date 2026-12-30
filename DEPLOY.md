@@ -32,6 +32,23 @@
 1. Vercel 프로젝트의 **Settings → Domains**에 `nabimong.kr`과 `www.nabimong.kr`을 추가합니다.
 2. 화면에 나오는 A 레코드(`@`)와 CNAME 레코드(`www`)를 가비아 DNS 설정에 넣습니다. 같은 호스트의 기존 레코드는 지웁니다.
 
+## 5. 인증 메일을 내 도메인 주소로 보내기 (선택)
+
+Gmail 대신 [Resend](https://resend.com)로 `noti@nabimong.kr`에서 보냅니다. 무료 요금제는 하루 100통, 한 달 3,000통까지입니다.
+
+1. Resend의 **Domains**에 `nabimong.kr`을 추가하고, 화면에 나오는 DNS 레코드를 가비아에 넣어 인증(Verified)을 받습니다.
+2. **API Keys**에서 보내기 권한(Sending access)만 있는 키를 만듭니다.
+3. Vercel 환경 변수를 아래처럼 바꾸고 **Redeploy**합니다. 도메인 인증 전에 바꾸면 메일이 나가지 않습니다.
+
+| 이름 | 값 |
+| --- | --- |
+| `SMTP_HOST` | `smtp.resend.com` |
+| `SMTP_USER` | `resend` |
+| `SMTP_PASS` | Resend API 키 |
+| `MAIL_FROM` | `noti@nabimong.kr` |
+
+보내기 전용 주소라, 이 주소로 온 답장은 받을 수 없습니다.
+
 ## 문제가 생기면
 
 - **"서버 설정이 아직 끝나지 않았어요"**: 괄호 안의 환경 변수가 빠졌습니다.
