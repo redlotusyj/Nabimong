@@ -193,7 +193,10 @@ mark { background: none; color: var(--lamp); font-weight: 700; }
 .install .how { display: grid; gap: 8px; }
 .install ol { margin: 0; padding-left: 22px; }
 .install li + li { margin-top: 4px; }
-.install.card { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
+.install.tip { justify-items: stretch; color: var(--dim); font-size: 14px; }
+.install.tip summary { min-height: 44px; }
+.install.tip summary::after { flex: none; color: var(--dim); font-size: 13px; }
+.install.tip .how { justify-items: start; padding-bottom: 12px; }
 .link-google { display: grid; gap: 10px; justify-items: start; }
 .link-google .label { margin: 0; }
 .link-google a { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
@@ -206,13 +209,19 @@ mark { background: none; color: var(--lamp); font-weight: 700; }
 /* 꿈 하나 */
 .detail { display: grid; gap: 20px; }
 .detail time { margin-left: 10px; }
-.detail .content { font-size: 18px; line-height: 1.8; white-space: pre-wrap; }
+.detail .content { font-size: 19px; line-height: 1.75; white-space: pre-wrap; }
 .detail .pics { display: grid; gap: 12px; }
 .detail .pics img { display: block; max-width: 100%; max-height: 75vh; border-radius: 10px; }
 .actions { display: flex; gap: 8px; }
-.reading { margin-top: 12px; padding-top: 24px; border-top: 1px solid var(--line); display: grid; gap: 20px; }
-.reading article { display: grid; gap: 4px; }
-.tone { font-size: 14px; }
+/* 해몽은 덧붙이는 이야기라 작고 옅게 둔다. */
+.reading { margin-top: 20px; font-size: 14px; color: var(--dim); }
+.reading h2 { margin-bottom: 8px; font-size: 14px; font-weight: 500; }
+.reading details + details { border-top: 0; }
+.reading summary { min-height: 44px; padding: 6px 0; }
+.reading summary::after { flex: none; color: var(--dim); font-size: 13px; }
+.reading details p { padding-bottom: 14px; }
+.reading > .dim { margin-top: 10px; font-size: 13px; }
+.tone { margin-left: 8px; font-size: 13px; }
 .tone.good { color: var(--good); } .tone.neutral { color: var(--normal); } .tone.bad { color: var(--nightmare); }
 
 /* 그리기 */

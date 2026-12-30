@@ -54,14 +54,14 @@ function guide(how: Exclude<Way, null>) {
 
 // closable이면 꿈을 저장한 뒤 보이는 권유라서, 닫으면 다시 나오지 않는다. 설정에서는 늘 볼 수 있다.
 export function installGuide({ closable = false } = {}) {
-  const box = h('section', { class: `install${closable ? ' card' : ''}`, 'aria-label': '홈 화면에 추가' });
+  const box = h('section', { class: `install${closable ? ' tip' : ''}`, 'aria-label': '홈 화면에 추가' });
   const paint = () => {
     const how = way();
     box.hidden = !how || (closable && localStorage.getItem(HIDDEN) !== null);
     if (!how) return box.replaceChildren();
-    box.replaceChildren(h('p', { class: closable ? '' : 'label' }, closable ? '홈 화면에 나비몽을 두면 눈 뜨자마자 바로 적을 수 있어요.' : '홈 화면에 추가'),
-      h('div', { class: 'how' }, guide(how)));
-    if (closable) box.append(h('button', { type: 'button', class: 'link', onclick: () => { localStorage.setItem(HIDDEN, 'closed'); box.hidden = true; } }, '다시 보지 않기'));
+    if (!closable) return box.replaceChildren(h('p', { class: 'label' }, '홈 화면에 추가'), h('div', { class: 'how' }, guide(how)));
+    box.replaceChildren(h('details', {}, h('summary', {}, '홈 화면에 나비몽을 두면 바로 적을 수 있어요'),
+      h('div', { class: 'how' }, guide(how), h('button', { type: 'button', class: 'link', onclick: () => { localStorage.setItem(HIDDEN, 'closed'); box.hidden = true; } }, '다시 보지 않기'))));
   };
   repaint = paint;
   paint();

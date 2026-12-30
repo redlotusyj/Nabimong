@@ -614,8 +614,9 @@ const detailView: View = async (isCurrent, id) => {
         },
       }, '지우기')),
     h('section', { class: 'reading' }, d.interpretations.length
-      ? [h('h2', {}, '관련된 해몽이에요'),
-        d.interpretations.map((r) => h('article', {}, h('h3', {}, r.title), h('p', { class: `tone ${r.tone}` }, TONES[r.tone]), h('p', {}, r.text))),
+      ? [h('h2', {}, '관련된 해몽'),
+        // 내 기록보다 눈에 띄지 않게, 풀이는 누르면 펼친다.
+        d.interpretations.map((r) => h('details', {}, h('summary', {}, h('span', {}, r.title, h('small', { class: `tone ${r.tone}` }, TONES[r.tone]))), h('p', {}, r.text))),
         h('p', { class: 'dim' }, '전해 내려오는 풀이를 모은 것이니 가볍게 읽어 주세요.')]
       : [h('h2', {}, '관련된 해몽을 찾을 수 없어요.'), h('p', { class: 'dim' }, '꿈에 나온 동물, 장소, 물건을 태그로 더하면 다시 찾아볼게요.')]),
     installGuide({ closable: true })));
