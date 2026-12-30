@@ -51,3 +51,9 @@ export interface SignInOptions {
   google: boolean;
   analytics: string | null;
 }
+
+export interface Update {
+  version: string;
+  date: string;
+  changes: string[];
+}

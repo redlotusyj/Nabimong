@@ -7,7 +7,7 @@ import { SECURITY_HEADERS } from './headers.ts';
 const PUBLIC = join(import.meta.dirname, '../public');
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.json': 'application/json; charset=utf-8',
 };
 
 async function staticFile(res: ServerResponse, pathname: string): Promise<void> {

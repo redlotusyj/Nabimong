@@ -54,4 +54,4 @@ Node 안에서 도는 Postgres(PGlite)라서 인터넷에 올렸을 때 쓰는 S
 
 ## 버전 기록
 
-바뀐 점은 [CHANGELOG.md](CHANGELOG.md)에 버전별로 적습니다. 배포할 때마다 함께 고칩니다.
+바뀐 점은 [CHANGELOG.md](CHANGELOG.md)에 버전별로 적습니다. 배포할 때마다 함께 고치면 설정 화면의 업데이트 기록에도 나오고, main에 올리면 [GitHub 릴리스](https://github.com/redlotusyj/Nabimong/releases)도 자동으로 만들어집니다.

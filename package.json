@@ -1,13 +1,13 @@
 {
   "name": "nabimong",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p web",
+    "build": "tsc -p web && node scripts/build-updates.ts",
     "build:vercel": "npm run build && node scripts/build-vercel.ts",
     "start": "npm run build && node --env-file-if-exists=.env server/index.ts",
     "start:wifi": "npm run build && HOST=0.0.0.0 node --env-file-if-exists=.env server/index.ts",

@@ -204,6 +204,10 @@ mark { background: none; color: var(--lamp); font-weight: 700; }
 .link-google p:empty { display: none; }
 .settings .quiet { justify-self: start; }
 .settings .inside label { display: grid; gap: 6px; margin: 0; }
+.updates h2 { font-size: 15px; }
+.updates time { margin-left: 8px; font-weight: 400; }
+.updates ul { margin: 6px 0 0; padding-left: 20px; font-size: 15px; }
+.updates li + li { margin-top: 2px; }
 .danger { color: var(--nightmare); }
 
 /* 꿈 하나 */

@@ -1,4 +1,4 @@
-import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, SignInOptions, TagCount, Tone } from '../shared/types.d.ts';
+import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, SignInOptions, TagCount, Tone, Update } from '../shared/types.d.ts';
 import { api, ApiError, h, messageOf, toast, type Child } from './dom.ts';
 import { openDrawing, shrinkPhoto } from './draw.ts';
 import { allowAnalytics, analyticsAllowed, analyticsReady, setUpAnalytics, showScreen, track, type Screen } from './analytics.ts';
@@ -548,8 +548,28 @@ const settingsView: View = async (isCurrent, _id, params) => {
       h('p', { class: 'dim' }, '동의하면 본 화면과 누른 단계를 Google 애널리틱스로 모아요. 꿈 내용과 이메일은 보내지 않아요.')),
     h('div', {}, h('p', { class: 'label' }, '약관과 정책'), h('div', { class: 'policies' }, policy('terms'), policy('privacy')),
       today() < POLICY_FROM && h('p', { class: 'dim' }, '2027년 1월 7일부터 개인정보처리방침이 바뀌어요. 동의한 분에 한해 방문 통계를 모으는 내용이 들어가요.')),
+    updateLog(),
     withdrawal()));
 };
+
+function updateLog() {
+  const now = h('small', { class: 'dim' });
+  const list = h('div', { class: 'inside updates' });
+  const load = async () => {
+    try {
+      const res = await fetch('/updates.json');
+      if (!res.ok) throw new Error();
+      const updates = await res.json() as Update[];
+      now.textContent = updates[0].version;
+      list.replaceChildren(...updates.map((u) => h('section', {}, h('h2', {}, u.version, h('time', { class: 'dim', datetime: u.date }, u.date.replaceAll('-', '. '))),
+        h('ul', {}, u.changes.map((text) => h('li', {}, text))))));
+    } catch {
+      list.replaceChildren(h('p', {}, '업데이트 기록을 불러오지 못했어요.'), h('button', { type: 'button', class: 'quiet', onclick: load }, '다시 시도'));
+    }
+  };
+  void load();
+  return h('details', {}, h('summary', {}, h('span', {}, '업데이트 기록 ', now)), list);
+}
 
 function withdrawal() {
   const error = h('p', { class: 'error', role: 'alert' });
