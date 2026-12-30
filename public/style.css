@@ -183,6 +183,13 @@ mark { background: none; color: var(--lamp); font-weight: 700; }
 /* 설정 */
 .settings { display: grid; gap: 28px; }
 .settings fieldset + .dim { margin-top: 10px; }
+.install { display: grid; gap: 8px; justify-items: start; }
+.install[hidden] { display: none; }
+.install .label { margin: 0; }
+.install .how { display: grid; gap: 8px; }
+.install ol { margin: 0; padding-left: 22px; }
+.install li + li { margin-top: 4px; }
+.install.card { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
 .link-google { display: grid; gap: 10px; justify-items: start; }
 .link-google .label { margin: 0; }
 .link-google a { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }

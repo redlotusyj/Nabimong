@@ -2,6 +2,7 @@ import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, S
 import { api, ApiError, h, messageOf, toast, type Child } from './dom.ts';
 import { openDrawing, shrinkPhoto } from './draw.ts';
 import { allowAnalytics, analyticsAllowed, analyticsReady, setUpAnalytics, showScreen, track, type Screen } from './analytics.ts';
+import { installGuide } from './install.ts';
 import { listen, type Listening, type VoiceEnd } from './voice.ts';
 
 type AuthMode = 'login' | 'signup' | 'reset';
@@ -513,6 +514,7 @@ const settingsView: View = async (isCurrent, _id, params) => {
   view.replaceChildren(h('div', { class: 'settings' },
     h('h1', {}, '설정'),
     h('div', {}, choices<ThemeChoice>('화면', [['auto', '자동'], ['dark', '항상 밤'], ['light', '항상 낮']], window.theme.get, (v) => { window.theme.set(v); explain(); }), hint),
+    installGuide(),
     h('div', {}, h('p', { class: 'label' }, '로그인한 계정'), h('p', {}, me?.email)),
     h('button', { type: 'button', class: 'quiet', onclick: logout }, '로그아웃'),
     (google || me?.hasGoogle) && googleLink(result),
@@ -589,7 +591,8 @@ const detailView: View = async (isCurrent, id) => {
       ? [h('h2', {}, '관련된 해몽이에요'),
         d.interpretations.map((r) => h('article', {}, h('h3', {}, r.title), h('p', { class: `tone ${r.tone}` }, TONES[r.tone]), h('p', {}, r.text))),
         h('p', { class: 'dim' }, '전해 내려오는 풀이를 모은 것이니 가볍게 읽어 주세요.')]
-      : [h('h2', {}, '관련된 해몽을 찾을 수 없어요.'), h('p', { class: 'dim' }, '꿈에 나온 동물, 장소, 물건을 태그로 더하면 다시 찾아볼게요.')])));
+      : [h('h2', {}, '관련된 해몽을 찾을 수 없어요.'), h('p', { class: 'dim' }, '꿈에 나온 동물, 장소, 물건을 태그로 더하면 다시 찾아볼게요.')]),
+    installGuide({ closable: true })));
 };
 
 /* ---------- 이동 ---------- */
