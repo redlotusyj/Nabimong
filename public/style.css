@@ -120,6 +120,10 @@ body:has(#measure) main { padding-bottom: calc(var(--tabs) + var(--bottom) + 260
 .mic { display: inline-block; width: 20px; height: 20px; margin-right: 6px; vertical-align: -4px; background: currentColor; -webkit-mask: url(/mic.svg) center / contain no-repeat; mask: url(/mic.svg) center / contain no-repeat; }
 .paper .voice { padding: 0 16px 12px; }
 .paper .voice:empty { display: none; }
+.voice p { margin: 0 0 8px; }
+.voice details { margin-top: 12px; }
+.voice summary { cursor: pointer; }
+.voice ol { margin: 8px 0 0; padding-left: 22px; }
 .paper input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .paper label:focus-within { outline: 2px solid var(--lamp); }
 .thumbs { display: flex; gap: 10px; padding: 0 16px 14px; overflow-x: auto; }

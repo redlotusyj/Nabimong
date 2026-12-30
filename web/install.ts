@@ -13,9 +13,11 @@ let offer: InstallPrompt | null = null;
 let added = false;
 let repaint = () => {};
 
+// 아이패드의 사파리는 스스로를 맥이라고 알린다.
+export const isIOS = (ua: string, touchPoints: number) => /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1);
+
 export function wayFor(ua: string, touchPoints: number, installed: boolean, canPrompt: boolean): Way {
-  // 아이패드의 사파리는 스스로를 맥이라고 알린다.
-  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1);
+  const ios = isIOS(ua, touchPoints);
   if (installed || !(ios || /Android/.test(ua))) return null;
   if (/KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|\bLine\//i.test(ua)) return 'inapp';
   if (ios) return 'ios';

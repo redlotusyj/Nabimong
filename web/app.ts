@@ -2,7 +2,7 @@ import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, S
 import { api, ApiError, h, messageOf, toast, type Child } from './dom.ts';
 import { openDrawing, shrinkPhoto } from './draw.ts';
 import { allowAnalytics, analyticsAllowed, analyticsReady, setUpAnalytics, showScreen, track, type Screen } from './analytics.ts';
-import { installGuide } from './install.ts';
+import { installGuide, isIOS } from './install.ts';
 import { listen, type Listening, type VoiceEnd } from './voice.ts';
 
 type AuthMode = 'login' | 'signup' | 'reset';
@@ -228,32 +228,58 @@ const writeView: View = async (isCurrent, id, params) => {
     oninput: () => { d.content = text.value; keep(); },
   });
 
-  const voiceHint = h('p', { class: 'dim voice', role: 'status' });
+  const ios = isIOS(navigator.userAgent, navigator.maxTouchPoints);
+  const voiceHint = h('div', { class: 'dim voice', role: 'status' });
   const voiceLabel = h('span', {}, '말로 적기');
   const voice = h('button', { type: 'button', class: 'quiet', 'aria-pressed': 'false', onclick: () => (listening ? listening.stop() : startVoice()) }, h('span', { class: 'mic', 'aria-hidden': 'true' }), voiceLabel);
+  let deaf: ReturnType<typeof setTimeout> | undefined;
   const paintVoice = (on: boolean, hint: string) => {
+    clearTimeout(deaf);
     voiceLabel.textContent = on ? '그만 말하기' : '말로 적기';
     voice.setAttribute('aria-pressed', String(on));
     text.readOnly = on; // 듣는 동안 고치면 다음 말이 덮어쓴다.
     voiceHint.textContent = hint;
   };
+  // 아이폰에서 직접 듣기가 안 될 때 쓰는 키보드 받아쓰기 안내. 마이크 버튼은 기기 설정에 따라 없을 수도 있다.
+  const showKeyboardGuide = (why: string) => voiceHint.replaceChildren(
+    h('p', {}, why),
+    h('button', { type: 'button', class: 'quiet', onclick: () => {
+      stopListening();
+      paintVoice(false, '');
+      showKeyboardGuide('키보드의 마이크 버튼을 누르고 말하면 여기에 적혀요.');
+      text.focus();
+    } }, '키보드로 말하기'),
+    h('details', {}, h('summary', {}, '키보드에 마이크 버튼이 안 보여요'), h('ol', {},
+      h('li', {}, '아이폰의 설정 앱에서 일반 → 키보드로 들어가 "받아쓰기 활성화"를 켜세요.'),
+      h('li', {}, '다른 회사의 키보드를 쓰고 있다면 지구본 버튼을 길게 눌러 기본 한국어 키보드로 바꾸세요.'),
+      h('li', {}, '나비몽으로 돌아와 글 칸을 누르고, 키보드 아래쪽에서 마이크 버튼을 찾아보세요.'))));
+
   function startVoice() {
     const Recognizer = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-    // 아이폰의 홈 화면 앱에서는 음성 인식이 막혀 있어, 키보드의 받아쓰기로 안내한다.
-    if (!Recognizer || (navigator as { standalone?: boolean }).standalone) {
-      voiceHint.textContent = '키보드의 마이크 버튼을 누르고 말하면 여기에 적혀요.';
+    if (!Recognizer) {
+      if (ios) showKeyboardGuide('키보드의 마이크 버튼을 누르고 말하면 여기에 적혀요.');
+      else voiceHint.textContent = '키보드의 마이크 버튼을 누르고 말하면 여기에 적혀요.';
       return text.focus();
     }
     const written = d.content.trimEnd();
+    let caught = false;
     paintVoice(true, '듣고 있어요. 꿈 이야기를 들려주세요.');
+    // iOS 27에서는 듣는 척만 하고 결과도 오류도 주지 않을 때가 있다(WebKit 버그 321436). 듣기는 두고 다른 방법을 알려 준다.
+    if (ios) deaf = setTimeout(() => showKeyboardGuide('아직 들은 말이 없어요. 말했는데도 적히지 않으면 키보드로 말해 보세요.'), 7000);
     // 안드로이드 크롬은 이어 듣기를 켜면 같은 말을 여러 번 돌려준다.
     listening = listen(() => new Recognizer(), !/Android/.test(navigator.userAgent), (heard) => {
+      if (heard && !caught) {
+        caught = true;
+        clearTimeout(deaf);
+        voiceHint.textContent = '듣고 있어요. 꿈 이야기를 들려주세요.';
+      }
       text.value = d.content = [written, heard].filter(Boolean).join(' ').slice(0, 20000);
       text.scrollTop = text.scrollHeight;
       keep();
     }, (why) => {
       listening = null;
       paintVoice(false, VOICE_END[why]);
+      if (ios && !caught && why !== 'offline') showKeyboardGuide(why === 'blocked' ? '지금은 바로 들을 수 없어요. 키보드로 말해 보세요.' : '말소리가 들리지 않았어요. 키보드로 말해 보세요.');
     });
   }
 
