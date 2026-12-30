@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createApi, sendError, type Handler } from './app.ts';
 import { connectPostgres } from './db.ts';
+import { createGoogle } from './google.ts';
 import { createMailer } from './mail.ts';
 
 const REQUIRED = ['DATABASE_URL', 'SMTP_USER', 'SMTP_PASS'];
@@ -17,6 +18,7 @@ export default async function vercel(req: IncomingMessage, res: ServerResponse):
     handler ??= createApi({
       db: connectPostgres(process.env.DATABASE_URL!.trim(), process.env.DATABASE_CA),
       mailer: createMailer(),
+      google: createGoogle(),
       secureCookie: true,
       trustProxy: true,
     });

@@ -1,8 +1,9 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
-import type { Dream, DreamWithReading } from '../shared/types.d.ts';
-import { createAuth, HttpError, type JsonBody, type SignedIn } from './auth.ts';
+import type { Account, Dream, DreamWithReading, SignInOptions } from '../shared/types.d.ts';
+import { createAuth, HttpError, newToken, type JsonBody, type SignedIn } from './auth.ts';
 import type { Db } from './db.ts';
 import { createDreams } from './dreams.ts';
+import type { Google } from './google.ts';
 import { interpret } from './interpret.ts';
 import type { Mailer } from './mail.ts';
 
@@ -33,6 +34,8 @@ async function readJson(req: IncomingMessage): Promise<JsonBody> {
 export interface ApiOptions {
   db: Db;
   mailer: Mailer;
+  // 없으면 Google 로그인 버튼을 보이지 않는다.
+  google?: Google | null;
   secureCookie?: boolean;
   // Vercel처럼 앞단이 접속자 IP를 x-real-ip로 알려 주는 곳에서만 켠다.
   trustProxy?: boolean;
@@ -41,11 +44,11 @@ export interface ApiOptions {
 export type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
 // /api 아래의 모든 요청을 처리한다. 맥의 서버와 Vercel 함수가 함께 쓴다.
-export function createApi({ db, mailer, secureCookie = false, trustProxy = false }: ApiOptions): Handler {
+export function createApi({ db, mailer, google = null, secureCookie = false, trustProxy = false }: ApiOptions): Handler {
   const auth = createAuth(db, mailer);
   const dreams = createDreams(db);
-  const cookie = (value: string, age: number) =>
-    `sid=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${secureCookie ? '; Secure' : ''}`;
+  const cookie = (value: string, age: number, name = 'sid') =>
+    `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${secureCookie ? '; Secure' : ''}`;
   const withReading = (dream: Dream): DreamWithReading => ({ ...dream, interpretations: interpret(dream.content, dream.tags) });
 
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
@@ -58,14 +61,52 @@ export function createApi({ db, mailer, secureCookie = false, trustProxy = false
     // 다른 사이트가 로그인 쿠키를 이용해 요청하는 것을 막는다(이 헤더는 같은 출처에서만 붙일 수 있음).
     if (method !== 'GET' && req.headers['x-dream-diary'] !== '1') throw new HttpError(403, '허용되지 않은 요청이에요.');
     const ip = String((trustProxy && req.headers['x-real-ip']) || req.socket.remoteAddress);
-    const sid = /(?:^|;\s*)sid=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
+    const readCookie = (name: string) => new RegExp(`(?:^|;\\s*)${name}=([\\w-]+)`).exec(req.headers.cookie ?? '')?.[1] ?? '';
+    const sid = readCookie('sid');
+    const account = ({ email, hasPassword }: Account): Account => ({ email, hasPassword });
     const signIn = ({ user, session }: SignedIn) =>
-      send({ email: user.email }, { 'Set-Cookie': cookie(session, auth.sessionSeconds) });
+      send(account(user), { 'Set-Cookie': [cookie(session, auth.sessionSeconds), cookie('', 0, 'joining')] });
+    const redirect = (to: string, cookies: string[]) => {
+      res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Set-Cookie': cookies });
+      res.end();
+    };
+
+    if (method === 'GET' && path === '/options') return send({ google: Boolean(google) } satisfies SignInOptions);
+    if (method === 'GET' && google && path.startsWith('/google')) {
+      // Google에 등록한 주소와 다르면 Google이 거절하므로, 접속한 주소를 그대로 써도 된다.
+      const redirectUri = `${secureCookie ? 'https' : 'http'}://${req.headers.host}/api/google/callback`;
+      if (path === '/google') {
+        const secret = newToken();
+        return redirect(google.startUrl(secret, redirectUri), [cookie(secret, 600, 'google')]);
+      }
+      if (path === '/google/callback') {
+        const used = cookie('', 0, 'google');
+        const secret = readCookie('google');
+        const code = url.searchParams.get('code');
+        // 이 브라우저에서 시작한 로그인이 아니면 받지 않는다.
+        if (!code || !google.matches(secret, url.searchParams.get('state') ?? '')) {
+          return redirect(`/#/google/${url.searchParams.get('error') === 'access_denied' ? 'cancelled' : 'failed'}`, [used]);
+        }
+        try {
+          await auth.limit(`google-ip:${ip}`, 50, 900_000);
+          const result = await auth.google(await google.profile(code, secret, redirectUri));
+          return 'token' in result
+            ? redirect('/#/google/join', [used, cookie(result.token, 1800, 'joining')])
+            : redirect('/#/write', [used, cookie(result.session, auth.sessionSeconds)]);
+        } catch (e) {
+          if (!(e instanceof HttpError)) console.error('Google 로그인 실패:', e instanceof Error ? e.message : e);
+          return redirect(`/#/google/${e instanceof HttpError && e.status === 409 ? 'taken' : 'failed'}`, [used]);
+        }
+      }
+    }
+    if (method === 'GET' && path === '/join') return send(await auth.joining(readCookie('joining')));
 
     if (method === 'POST') {
       if (path === '/signup') return send(await auth.request('signup', await readJson(req), ip));
       if (path === '/reset') return send(await auth.request('reset', await readJson(req), ip));
-      if (path === '/verify') return signIn(await auth.verify(await readJson(req)));
+      if (path === '/verify') { await auth.verify(await readJson(req)); return send({}); }
+      if (path === '/finish') return signIn(await auth.finish(await readJson(req)));
+      if (path === '/join') return signIn(await auth.join(readCookie('joining'), await readJson(req)));
       if (path === '/login') return signIn(await auth.login(await readJson(req), ip));
       if (path === '/logout') { await auth.logout(sid); return send({}, { 'Set-Cookie': cookie('', 0) }); }
     }
@@ -73,7 +114,7 @@ export function createApi({ db, mailer, secureCookie = false, trustProxy = false
     const user = await auth.userFor(sid);
     if (!user) throw new HttpError(401, '로그인이 필요해요.');
     const route = `${method} ${path}`;
-    if (route === 'GET /me') return send({ email: user.email });
+    if (route === 'GET /me') return send(account(user));
     if (route === 'DELETE /me') {
       await auth.withdraw(user, await readJson(req));
       return send({}, { 'Set-Cookie': cookie('', 0) });

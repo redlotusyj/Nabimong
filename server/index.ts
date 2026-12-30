@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { openLocalDb } from './db-local.ts';
+import { createGoogle } from './google.ts';
 import { createLocalServer } from './local.ts';
 import { createMailer } from './mail.ts';
 
@@ -12,6 +13,7 @@ const db = await openLocalDb(join(dataDir, 'pg'));
 const app = createLocalServer({
   db,
   mailer,
+  google: createGoogle(),
   secureCookie: process.env.SECURE_COOKIE === '1',
 });
 

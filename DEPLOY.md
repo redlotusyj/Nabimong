@@ -49,6 +49,25 @@ Gmail 대신 [Resend](https://resend.com)로 `noti@nabimong.kr`에서 보냅니�
 
 보내기 전용 주소라, 이 주소로 온 답장은 받을 수 없습니다.
 
+## 6. Google 로그인 (선택)
+
+[Google Cloud Console](https://console.cloud.google.com/auth/overview)에서 만듭니다.
+
+1. 새 프로젝트 `nabimong`을 만들고 **Google 인증 플랫폼**을 시작합니다. 앱 이름은 `나비몽`, 대상은 **외부**입니다.
+2. **브랜딩**에 홈페이지 `https://nabimong.kr`, 개인정보처리방침 `https://nabimong.kr/privacy.html`, 약관 `https://nabimong.kr/terms.html`, 승인된 도메인 `nabimong.kr`을 넣습니다.
+3. **대상**에서 **앱 게시**를 누릅니다. 테스트 상태로 두면 등록한 사람만 로그인할 수 있습니다.
+4. **클라이언트 → 클라이언트 만들기**에서 **웹 애플리케이션**을 고르고, 승인된 리디렉션 URI에 `https://nabimong.kr/api/google/callback`을 넣습니다. 맥에서도 쓰려면 `http://localhost:4477/api/google/callback`도 넣습니다.
+5. 클라이언트 ID와 보안 비밀번호를 Vercel 환경 변수에 넣고 **Redeploy**합니다. 둘 다 있어야 버튼이 보입니다.
+
+| 이름 | 값 |
+| --- | --- |
+| `GOOGLE_CLIENT_ID` | 클라이언트 ID |
+| `GOOGLE_CLIENT_SECRET` | 클라이언트 보안 비밀번호 |
+
+## DB 모양이 바뀌었을 때
+
+`db/schema.sql`이 바뀐 버전을 올릴 때는 SQL Editor에서 파일 전체를 다시 실행합니다. 기존 기록은 지워지지 않습니다.
+
 ## 문제가 생기면
 
 - **"서버 설정이 아직 끝나지 않았어요"**: 괄호 안의 환경 변수가 빠졌습니다.

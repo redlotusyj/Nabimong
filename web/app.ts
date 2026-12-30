@@ -1,6 +1,7 @@
-import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, TagCount, Tone } from '../shared/types.d.ts';
+import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, SignInOptions, TagCount, Tone } from '../shared/types.d.ts';
 import { api, ApiError, h, messageOf, toast, type Child } from './dom.ts';
 import { openDrawing, shrinkPhoto } from './draw.ts';
+import { listen, type Listening, type VoiceEnd } from './voice.ts';
 
 type AuthMode = 'login' | 'signup' | 'reset';
 type InputEv = Event & { currentTarget: HTMLInputElement };
@@ -15,7 +16,14 @@ const MOODS = ['많이 나쁨', '나쁨', '보통', '좋음', '아주 좋음'];
 const BODIES = ['많이 피곤', '피곤', '보통', '괜찮음', '가뿐함'];
 const TONES: Record<Tone, string> = { good: '길몽으로 봐요', neutral: '상황에 따라 달라요', bad: '마음을 살펴볼 꿈' };
 const DRAFT = 'dream-draft';
+const VOICE_END: Record<VoiceEnd, string> = {
+  stopped: '',
+  silent: '말소리가 들리지 않아 멈췄어요.',
+  blocked: '마이크를 쓸 수 없어요. 브라우저의 마이크 권한과 기기의 받아쓰기 설정을 확인하거나, 키보드의 마이크 버튼으로 말해 주세요.',
+  offline: '음성 인식에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.',
+};
 let me: Account | null = null;
+let listening: Listening | null = null;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -33,68 +41,109 @@ const policy = (name: 'terms' | 'privacy', newTab = false) =>
   h('a', { class: 'link', href: `/${name}.html`, target: newTab ? '_blank' : null }, name === 'terms' ? '이용약관' : '개인정보처리방침');
 
 /* ---------- 가입·로그인 ---------- */
-function authView(mode: AuthMode = 'login', email = '') {
+const options = api<SignInOptions>('GET', '/options').catch((): SignInOptions => ({ google: false }));
+const GOOGLE_NOTICE: Record<string, string> = {
+  cancelled: 'Google 로그인을 취소했어요.',
+  failed: 'Google로 로그인하지 못했어요. 잠시 후 다시 해 주세요.',
+  taken: '이미 이메일로 가입한 계정이 있어요. 이메일과 비밀번호로 로그인해 주세요.',
+};
+
+// 체크하지 않으면 브라우저가 보내기 전에 막는다. 서버도 agreed를 다시 확인한다.
+const agree = (...label: Child[]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', required: true }), h('span', {}, label));
+const agreements = () => [
+  agree('만 14세 이상이에요. (필수)'),
+  agree(policy('terms', true), '에 동의하고, ', policy('privacy', true), '을 확인했어요. (필수)'),
+];
+
+// 가입·로그인의 모든 단계가 함께 쓰는 폼. 보내는 동안 버튼을 막고, 실패하면 이유를 보여 준다.
+function authForm(label: string, submit: () => Promise<void>, fields: Child[], notice = '') {
+  const error = h('p', { class: 'error', role: 'alert' }, notice);
+  const button = h('button', { class: 'primary' }, label);
+  return h('form', {
+    onsubmit: async (e: SubmitEvent) => {
+      e.preventDefault();
+      button.disabled = true;
+      error.textContent = '';
+      try { await submit(); } catch (err) { error.textContent = messageOf(err); button.disabled = false; }
+    },
+  }, fields, error, button);
+}
+
+function authView(mode: AuthMode = 'login', email = '', notice = '') {
   tabs.hidden = true;
-  const copy = {
+  const [title, label, lead] = {
     login: ['나비몽', '로그인', '눈 뜨자마자, 잊기 전에 적어 두세요.'],
     signup: ['가입하기', '인증번호 받기', '이메일로 6자리 인증번호를 보내 드려요.'],
-    reset: ['비밀번호 다시 정하기', '인증번호 받기', '새 비밀번호를 적고 이메일로 인증해 주세요.'],
+    reset: ['비밀번호 다시 정하기', '인증번호 받기', '가입한 이메일로 인증하면 새 비밀번호를 정할 수 있어요.'],
   }[mode];
-  const error = h('p', { class: 'error', role: 'alert' });
   const mail = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, value: email });
-  const pass = h('input', {
-    type: 'password', name: 'password', required: true, minlength: mode === 'login' ? null : 8,
-    autocomplete: mode === 'login' ? 'current-password' : 'new-password',
-  });
-  const agree = (...label: Child[]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', required: true }), h('span', {}, label));
-  const button = h('button', { class: 'primary' }, copy[1]);
-  const go = (m: AuthMode, label: string) => h('button', { type: 'button', class: 'link', onclick: () => authView(m, mail.value) }, label);
+  const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+  const go = (m: AuthMode, text: string) => h('button', { type: 'button', class: 'link', onclick: () => authView(m, mail.value) }, text);
+  const google = h('div', { class: 'google', hidden: true },
+    h('a', { href: '/api/google' }, h('img', { src: '/google.svg', alt: '' }), 'Google로 계속하기'),
+    h('p', { class: 'or' }, '또는'));
+  if (mode !== 'reset') void options.then((o) => { google.hidden = !o.google; });
   view.replaceChildren(h('div', { class: 'auth' },
-    h('img', { src: '/icon.png', alt: '' }), h('h1', {}, copy[0]), h('p', { class: 'dim' }, copy[2]),
-    h('form', {
-      onsubmit: async (e: SubmitEvent) => {
-        e.preventDefault();
-        button.disabled = true;
-        error.textContent = '';
-        try {
-          // 체크하지 않으면 브라우저가 보내기 전에 막는다. 서버도 agreed를 다시 확인한다.
-          const body = { email: mail.value, password: pass.value, ...(mode === 'signup' && { agreed: true }) };
-          if (mode === 'login') { me = await api<Account>('POST', '/login', body); enter(); }
-          else codeView(mode, mail.value.trim(), await api<CodeRequest>('POST', `/${mode}`, body));
-        } catch (err) { error.textContent = messageOf(err); button.disabled = false; }
-      },
-    },
-    h('label', {}, '이메일', mail),
-    h('label', {}, mode === 'login' ? '비밀번호' : '비밀번호 (8자 이상)', pass),
-    mode === 'signup' && [
-      agree('만 14세 이상이에요. (필수)'),
-      agree(policy('terms', true), '에 동의하고, ', policy('privacy', true), '을 확인했어요. (필수)'),
-    ],
-    error, button),
+    h('img', { src: '/icon.png', alt: '' }), h('h1', {}, title), h('p', { class: 'dim' }, lead),
+    google,
+    authForm(label, async () => {
+      if (mode === 'login') {
+        me = await api<Account>('POST', '/login', { email: mail.value, password: pass.value });
+        enter();
+      } else {
+        codeView(mode, mail.value.trim(), await api<CodeRequest>('POST', `/${mode}`, { email: mail.value, agreed: mode === 'signup' }));
+      }
+    }, [
+      h('label', {}, '이메일', mail),
+      mode === 'login' && h('label', {}, '비밀번호', pass),
+      mode === 'signup' && agreements(),
+    ], notice),
     h('div', { class: 'links' }, mode === 'login' ? [go('signup', '처음이에요, 가입하기'), go('reset', '비밀번호를 잊었어요')] : go('login', '로그인으로 돌아가기')),
     mode === 'login' && h('div', { class: 'policies' }, policy('terms'), policy('privacy'))));
 }
 
 function codeView(mode: AuthMode, email: string, { token, mailSent }: CodeRequest) {
-  const error = h('p', { class: 'error', role: 'alert' });
   const code = h('input', { class: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, pattern: '[0-9]{6}', required: true });
-  const button = h('button', { class: 'primary' }, mode === 'signup' ? '가입 완료' : '비밀번호 바꾸기');
   view.replaceChildren(h('div', { class: 'auth' },
     h('h1', {}, '인증번호를 적어 주세요'),
     h('p', { class: 'dim' }, mailSent
       ? `${email}로 보냈어요. 안 보이면 스팸함도 확인해 주세요. 10분 동안 쓸 수 있어요.`
       : '아직 메일 발송이 설정되지 않아, 인증번호가 서버를 켠 터미널에 표시됐어요.'),
-    h('form', {
-      onsubmit: async (e: SubmitEvent) => {
-        e.preventDefault();
-        button.disabled = true;
-        error.textContent = '';
-        try { me = await api<Account>('POST', '/verify', { token, code: code.value }); enter(); }
-        catch (err) { error.textContent = messageOf(err); button.disabled = false; code.select(); }
-      },
-    }, h('label', {}, '인증번호 6자리', code), error, button),
+    authForm('확인', async () => {
+      try { await api('POST', '/verify', { token, code: code.value }); } catch (err) { code.select(); throw err; }
+      passwordView(mode, email, token);
+    }, [h('label', {}, '인증번호 6자리', code)]),
     h('div', { class: 'links' }, h('button', { type: 'button', class: 'link', onclick: () => authView(mode, email) }, '이메일 다시 적기'))));
   code.focus();
+}
+
+function passwordView(mode: AuthMode, email: string, token: string) {
+  const pass = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', required: true, minlength: 8, maxlength: 200 });
+  view.replaceChildren(h('div', { class: 'auth' },
+    h('h1', {}, mode === 'signup' ? '비밀번호를 정해 주세요' : '새 비밀번호를 정해 주세요'),
+    h('p', { class: 'dim' }, mode === 'signup' ? '이메일을 확인했어요. 이제 마지막 단계예요.' : '이메일을 확인했어요. 바꾸면 다른 기기에서는 로그아웃돼요.'),
+    authForm(mode === 'signup' ? '가입 완료' : '비밀번호 바꾸기', async () => {
+      me = await api<Account>('POST', '/finish', { token, password: pass.value });
+      enter();
+    }, [
+      // 비밀번호 관리 앱이 어느 계정의 비밀번호인지 알 수 있게 이메일도 함께 둔다.
+      h('label', {}, '이메일', h('input', { type: 'email', name: 'email', autocomplete: 'username', readonly: true, value: email })),
+      h('label', {}, '비밀번호 (8자 이상)', pass),
+    ]),
+    h('div', { class: 'links' }, h('button', { type: 'button', class: 'link', onclick: () => authView('login', email) }, '로그인으로 돌아가기'))));
+  pass.focus();
+}
+
+// Google에서 본인 확인을 마친 첫 방문. 약관에 동의하면 가입된다.
+async function joinView(isCurrent: () => boolean) {
+  tabs.hidden = true;
+  const { email } = await api<{ email: string }>('GET', '/join');
+  if (!isCurrent()) return;
+  view.replaceChildren(h('div', { class: 'auth' },
+    h('img', { src: '/icon.png', alt: '' }), h('h1', {}, '가입하기'),
+    h('p', { class: 'dim' }, `${email} 계정으로 가입해요.`),
+    authForm('가입 완료', async () => { me = await api<Account>('POST', '/join', { agreed: true }); enter(); }, agreements()),
+    h('div', { class: 'links' }, h('button', { type: 'button', class: 'link', onclick: () => { history.replaceState(null, '', '#/write'); authView(); } }, '로그인으로 돌아가기'))));
 }
 
 function enter() {
@@ -154,6 +203,34 @@ const writeView: View = async (isCurrent, id, params) => {
     'aria-label': '꿈 내용', placeholder: '무슨 꿈을 꿨나요?', maxlength: 20000, value: d.content,
     oninput: () => { d.content = text.value; keep(); },
   });
+
+  const voiceHint = h('p', { class: 'dim voice', role: 'status' });
+  const voice = h('button', { type: 'button', class: 'quiet', 'aria-pressed': 'false', onclick: () => (listening ? listening.stop() : startVoice()) }, '말로 적기');
+  const paintVoice = (on: boolean, hint: string) => {
+    voice.textContent = on ? '그만 말하기' : '말로 적기';
+    voice.setAttribute('aria-pressed', String(on));
+    text.readOnly = on; // 듣는 동안 고치면 다음 말이 덮어쓴다.
+    voiceHint.textContent = hint;
+  };
+  function startVoice() {
+    const Recognizer = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    // 아이폰의 홈 화면 앱에서는 음성 인식이 막혀 있어, 키보드의 받아쓰기로 안내한다.
+    if (!Recognizer || (navigator as { standalone?: boolean }).standalone) {
+      voiceHint.textContent = '키보드의 마이크 버튼을 누르고 말하면 여기에 적혀요.';
+      return text.focus();
+    }
+    const written = d.content.trimEnd();
+    paintVoice(true, '듣고 있어요. 꿈 이야기를 들려주세요.');
+    // 안드로이드 크롬은 이어 듣기를 켜면 같은 말을 여러 번 돌려준다.
+    listening = listen(() => new Recognizer(), !/Android/.test(navigator.userAgent), (heard) => {
+      text.value = d.content = [written, heard].filter(Boolean).join(' ').slice(0, 20000);
+      text.scrollTop = text.scrollHeight;
+      keep();
+    }, (why) => {
+      listening = null;
+      paintVoice(false, VOICE_END[why]);
+    });
+  }
 
   const thumbs = h('div', { class: 'thumbs' });
   const paintThumbs = () => thumbs.replaceChildren(...d.images.map((img, i) => h('div', { class: 'thumb' },
@@ -217,7 +294,8 @@ const writeView: View = async (isCurrent, id, params) => {
       e.preventDefault();
       if (tagInput.value) takeTag();
       if (!d.content.trim() && !d.images.length) { toast('꿈 내용이나 그림을 남겨 주세요.'); return text.focus(); }
-      save.disabled = true;
+      if (listening) { stopListening(); paintVoice(false, ''); }
+      voice.disabled = save.disabled = true;
       try {
         const saved = await api<Dream>(id ? 'PUT' : 'POST', id ? `/dreams/${id}` : '/dreams', d);
         if (!id) localStorage.removeItem(DRAFT);
@@ -225,12 +303,13 @@ const writeView: View = async (isCurrent, id, params) => {
         location.replace(`#/dream/${saved.id}`);
       } catch (err) {
         toast(messageOf(err));
-        save.disabled = false;
+        voice.disabled = save.disabled = false;
       }
     },
   },
   h('div', { class: 'datebar' }, dateText, h('span', { class: 'change', 'aria-hidden': 'true' }, '날짜 바꾸기'), dateInput),
-  h('div', { class: 'paper' }, text, thumbs, h('div', { class: 'tools' },
+  h('div', { class: 'paper' }, text, thumbs, voiceHint, h('div', { class: 'tools' },
+    voice,
     h('button', { type: 'button', class: 'quiet', onclick: async () => { const b = await openDrawing(); if (b) attach(b); } }, '그림 그리기'),
     h('label', { class: 'quiet' }, '사진 붙이기', file))),
   choices('어떤 꿈이었나요?', KINDS.map(([v]): [Kind, Child] => [v, kindLabel(v)]), () => d.kind, (v) => { d.kind = v; keep(); }),
@@ -385,7 +464,11 @@ const settingsView: View = () => {
 
 function withdrawal() {
   const error = h('p', { class: 'error', role: 'alert' });
-  const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  // Google로만 가입했으면 비밀번호가 없어, 대신 '탈퇴'라고 적는다.
+  const byPassword = Boolean(me?.hasPassword);
+  const answer = h('input', byPassword
+    ? { type: 'password', autocomplete: 'current-password', required: true }
+    : { type: 'text', autocomplete: 'off', required: true });
   const button = h('button', { class: 'quiet danger' }, '탈퇴하고 모두 지우기');
   return h('details', {}, h('summary', {}, '회원 탈퇴'), h('form', {
     class: 'inside',
@@ -395,14 +478,14 @@ function withdrawal() {
       button.disabled = true;
       error.textContent = '';
       try {
-        await api('DELETE', '/me', { password: pass.value });
+        await api('DELETE', '/me', byPassword ? { password: answer.value } : { confirm: answer.value });
         signedOut();
         toast('탈퇴했어요. 기록을 모두 지웠어요.');
       } catch (err) { error.textContent = messageOf(err); button.disabled = false; }
     },
   },
   h('p', {}, '계정과 지금까지 적은 꿈, 태그, 그림을 모두 지워요. 되돌릴 수 없어요.'),
-  h('label', { class: 'label' }, '확인을 위해 비밀번호를 적어 주세요', pass),
+  h('label', { class: 'label' }, byPassword ? '확인을 위해 비밀번호를 적어 주세요' : '확인을 위해 "탈퇴"라고 적어 주세요', answer),
   error, button));
 }
 
@@ -454,18 +537,35 @@ let visit = 0;
 let openedOn = today();
 
 function failed(err: unknown) {
+  // 동의를 기다리는 시간이 지난 Google 가입.
+  if (err instanceof ApiError && err.status === 410) {
+    history.replaceState(null, '', '#/write');
+    return authView('login', '', messageOf(err));
+  }
   if (err instanceof ApiError && err.status === 401) { me = null; return authView(); }
   view.replaceChildren(h('div', { class: 'empty' }, h('p', {}, messageOf(err)), h('button', { class: 'quiet', onclick: route }, '다시 시도')));
 }
 
+function stopListening() {
+  listening?.cancel();
+  listening = null;
+}
+
 async function route() {
+  stopListening();
   const mine = ++visit;
   const isCurrent = () => mine === visit;
+  const [path, query] = location.hash.slice(2).split('?');
+  const [name, id] = path.split('/');
   try {
+    // Google에서 돌아온 직후.
+    if (name === 'google') {
+      if (id === 'join') return await joinView(isCurrent);
+      history.replaceState(null, '', '#/write');
+      return authView('login', '', GOOGLE_NOTICE[id] ?? '');
+    }
     me ??= await api<Account>('GET', '/me');
     if (!isCurrent()) return;
-    const [path, query] = location.hash.slice(2).split('?');
-    const [name, id] = path.split('/');
     const render = VIEWS[name] ?? writeView;
     tabs.hidden = false;
     for (const a of tabs.querySelectorAll('a')) {
@@ -480,6 +580,7 @@ async function route() {
 addEventListener('hashchange', route);
 // 밤새 켜 둔 앱을 아침에 다시 열면 '오늘'을 새 날짜로 맞춘다. 적다 만 꿈은 임시 저장본에서 이어진다.
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) listening?.stop();
   if (document.hidden || openedOn === today()) return;
   openedOn = today();
   const typing = location.hash.startsWith('#/edit') || document.querySelector('dialog[open]') || (me && readDraft());

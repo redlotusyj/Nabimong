@@ -50,4 +50,4 @@ Node 안에서 도는 Postgres(PGlite)라서 인터넷에 올렸을 때 쓰는 S
 
 ## 약관과 개인정보처리방침
 
-`public/terms.html`과 `public/privacy.html`에 있고, 설정·로그인·가입 화면에서 열립니다. 수집하는 정보, 보관 기간, 외부 업체(Vercel, Supabase, Resend)가 바뀌면 방침의 내용과 시행일도 함께 고칩니다.
+`public/terms.html`과 `public/privacy.html`에 있고, 설정·로그인·가입 화면에서 열립니다. 수집하는 정보, 보관 기간, 외부 업체(Vercel, Supabase, Resend, Google)가 바뀌면 방침의 내용과 시행일도 함께 고칩니다.

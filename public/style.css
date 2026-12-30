@@ -74,6 +74,14 @@ input:not([type=file], [type=date], [type=month], [type=checkbox]), .field {
 .auth label.check { grid-template-columns: auto 1fr; align-items: start; gap: 10px; min-height: 32px; color: var(--text); }
 .auth .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--lamp); }
 .auth .check a { display: inline; }
+.google { display: grid; gap: 14px; margin-top: 10px; }
+.google[hidden] { display: none; }
+.google a { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; border: 1px solid #747775; border-radius: 12px; background: #fff; color: #1f1f1f; font-weight: 600; text-decoration: none; }
+.auth .google img { width: 20px; height: 20px; border-radius: 0; }
+.google .or { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--dim); }
+.google .or::before, .google .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.google:not([hidden]) + form { margin-top: 0; }
+.auth input[readonly] { color: var(--dim); }
 .policies { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .auth .policies { font-size: 14px; }
 .auth input { color: var(--text); font-size: 16px; }
@@ -94,8 +102,12 @@ input:not([type=file], [type=date], [type=month], [type=checkbox]), .field {
   display: block; width: 100%; min-height: 34vh; padding: 16px; resize: none; field-sizing: content;
   background: none; border: 0; outline: 0; font-size: 18px; line-height: 1.75;
 }
-.paper .tools { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+.paper .tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
 .paper .tools > * { display: inline-flex; align-items: center; justify-content: center; flex: 1; cursor: pointer; }
+.paper .tools > button[aria-pressed] { flex-basis: 100%; }
+.paper .tools > [aria-pressed=true] { border-color: var(--lamp); color: var(--lamp); font-weight: 700; }
+.paper .voice { padding: 0 16px 12px; }
+.paper .voice:empty { display: none; }
 .paper input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .paper label:focus-within { outline: 2px solid var(--lamp); }
 .thumbs { display: flex; gap: 10px; padding: 0 16px 14px; overflow-x: auto; }

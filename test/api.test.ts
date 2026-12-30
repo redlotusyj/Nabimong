@@ -4,18 +4,25 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import type { Db } from '../server/db.ts';
 import { openLocalDb } from '../server/db-local.ts';
+import { createGoogle } from '../server/google.ts';
 import { createLocalServer } from '../server/local.ts';
 import type { Mail } from '../server/mail.ts';
 import type { DreamInput } from '../shared/types.d.ts';
 
 const mails: Mail[] = [];
 const lastCode = () => mails.at(-1)?.code ?? '';
+// Google 대신 답하는 가짜 토큰 서버. claims에 적은 내용으로 토큰을 만들어 준다.
+let claims: Record<string, unknown> = {};
+const fakeGoogle: typeof fetch = async (_url, init) => {
+  assert.equal((init?.body as URLSearchParams).get('client_secret'), 'key');
+  return Response.json({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` });
+};
 let db: Db;
 let server: Server;
 let base: string;
 before(async () => {
   db = await openLocalDb();
-  server = createLocalServer({ db, mailer: { live: true, send: async (m) => { mails.push(m); } } });
+  server = createLocalServer({ db, google: createGoogle({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'key' }, fakeGoogle), mailer: { live: true, send: async (m) => { mails.push(m); } } });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 });
@@ -36,25 +43,32 @@ async function call(method: string, path: string, body?: unknown, cookie?: strin
   return { status: res.status, json, cookie: res.headers.get('set-cookie')?.split(';')[0] };
 }
 async function join_(email: string, password = 'password-1') {
-  const { json } = await call('POST', '/signup', { email, password, agreed: true });
-  return (await call('POST', '/verify', { token: json.token, code: lastCode() })).cookie;
+  const { json } = await call('POST', '/signup', { email, agreed: true });
+  await call('POST', '/verify', { token: json.token, code: lastCode() });
+  return (await call('POST', '/finish', { token: json.token, password })).cookie;
 }
 const dream = (x: Partial<DreamInput> = {}) => ({ date: '2026-12-24', kind: 'normal', content: '꿈', ...x });
 const png = Uint8Array.from(Buffer.from('89504e470d0a1a0a00ff', 'hex'));
 
 test('인증해야 가입되고, 같은 이메일은 대소문자가 달라도 거절한다', async () => {
-  const { json } = await call('POST', '/signup', { email: 'a@example.com', password: 'password-1', agreed: true });
+  const { json } = await call('POST', '/signup', { email: 'a@example.com', agreed: true });
   assert.equal((await call('POST', '/login', { email: 'a@example.com', password: 'password-1' })).status, 401);
   const code = lastCode();
   const wrong = code === '000000' ? '000001' : '000000';
   assert.equal((await call('POST', '/verify', { token: json.token, code: wrong })).status, 400);
-  assert.equal((await call('POST', '/verify', { token: json.token, code })).status, 200);
-  assert.equal((await call('POST', '/signup', { email: 'A@Example.com', password: 'password-2', agreed: true })).status, 409);
+  const finish = (password: string) => call('POST', '/finish', { token: json.token, password });
+  assert.equal((await finish('password-1')).status, 410, '인증 전에는 비밀번호를 정할 수 없다');
+  assert.equal((await call('POST', '/verify', { token: json.token, code })).cookie, undefined);
+  assert.equal((await call('POST', '/login', { email: 'a@example.com', password: 'password-1' })).status, 401);
+  assert.equal((await finish('short')).status, 400);
+  assert.equal((await finish('password-1')).status, 200);
+  assert.equal((await finish('password-9')).status, 410, '한 번만 쓸 수 있다');
+  assert.equal((await call('POST', '/signup', { email: 'A@Example.com', agreed: true })).status, 409);
   assert.equal((await call('POST', '/login', { email: 'a@example.com', password: 'password-1' })).status, 200);
 });
 
 test('인증번호를 5번 틀리면 맞는 번호도 막는다', async () => {
-  const { json } = await call('POST', '/signup', { email: 'brute@example.com', password: 'password-1', agreed: true });
+  const { json } = await call('POST', '/signup', { email: 'brute@example.com', agreed: true });
   const code = lastCode();
   for (let i = 0; i < 5; i++) await call('POST', '/verify', { token: json.token, code: 'x' });
   assert.equal((await call('POST', '/verify', { token: json.token, code })).status, 410);
@@ -62,9 +76,10 @@ test('인증번호를 5번 틀리면 맞는 번호도 막는다', async () => {
 
 test('비밀번호 재설정은 인증 후 적용되고 기존 로그인을 끊는다', async () => {
   const old = await join_('reset@example.com');
-  const { json } = await call('POST', '/reset', { email: 'reset@example.com', password: 'password-new' });
-  assert.equal((await call('GET', '/me', null, old)).status, 200);
+  const { json } = await call('POST', '/reset', { email: 'reset@example.com' });
   await call('POST', '/verify', { token: json.token, code: lastCode() });
+  assert.equal((await call('GET', '/me', null, old)).status, 200);
+  await call('POST', '/finish', { token: json.token, password: 'password-new' });
   assert.equal((await call('GET', '/me', null, old)).status, 401);
   assert.equal((await call('POST', '/login', { email: 'reset@example.com', password: 'password-new' })).status, 200);
 });
@@ -142,15 +157,15 @@ test('로그인을 여러 번 틀리면 잠시 막고, 같은 인증으로 동�
   for (let i = 0; i < 11; i++) tries.push((await call('POST', '/login', { email: 'limit@example.com', password: 'nope-nope' })).status);
   assert.deepEqual([tries[0], tries.at(-1)], [401, 429]);
 
-  const { json } = await call('POST', '/signup', { email: 'race@example.com', password: 'password-1', agreed: true });
-  const code = lastCode();
-  const both = await Promise.all([1, 2].map(() => call('POST', '/verify', { token: json.token, code })));
+  const { json } = await call('POST', '/signup', { email: 'race@example.com', agreed: true });
+  await call('POST', '/verify', { token: json.token, code: lastCode() });
+  const both = await Promise.all([1, 2].map(() => call('POST', '/finish', { token: json.token, password: 'password-1' })));
   assert.equal(both.filter((r) => r.status === 200).length, 1);
 });
 
 test('동의하지 않으면 가입할 수 없다', async () => {
   const sent = mails.length;
-  assert.equal((await call('POST', '/signup', { email: 'no@example.com', password: 'password-1' })).status, 400);
+  assert.equal((await call('POST', '/signup', { email: 'no@example.com' })).status, 400);
   assert.equal(mails.length, sent);
 });
 
@@ -161,7 +176,7 @@ test('탈퇴는 비밀번호를 확인하고, 그 사람의 정보만 모두 지
     await call('POST', '/images', png, c);
     await call('POST', '/dreams', dream({ tags: ['바다'], images: [img] }), c);
   }
-  await call('POST', '/reset', { email: 'leave@example.com', password: 'password-2' });
+  await call('POST', '/reset', { email: 'leave@example.com' });
   const [{ id }] = await db.query<{ id: number }>("select id from users where email = 'leave@example.com'");
   const rows = async () => (await db.query<{ n: number }>(`select (select count(*) from users where id = $1)
     + (select count(*) from sessions where user_id = $1) + (select count(*) from dreams where user_id = $1)
@@ -187,4 +202,59 @@ test('약관과 개인정보처리방침은 로그인하지 않아도 열린다'
     assert.equal(res.status, 200);
     assert.match(await res.text(), new RegExp(`<h1>${title}</h1>`));
   }
+});
+
+/* Google 로그인 */
+async function google(profile: Record<string, unknown>, change: (sent: { state: string; cookie: string }) => { state: string; cookie: string } = (x) => x) {
+  const start = await fetch(`${base}/google`, { redirect: 'manual' });
+  const asked = new URL(start.headers.get('location')!).searchParams;
+  assert.equal(asked.get('redirect_uri'), `${base}/google/callback`);
+  claims = {
+    iss: 'https://accounts.google.com', aud: 'id', exp: Date.now() / 1000 + 60, nonce: asked.get('nonce'), email_verified: true, ...profile,
+  };
+  const { state, cookie } = change({ state: asked.get('state')!, cookie: start.headers.getSetCookie()[0].split(';')[0] });
+  const res = await fetch(`${base}/google/callback?${new URLSearchParams({ code: 'c', state })}`, { redirect: 'manual', headers: { Cookie: cookie } });
+  const cookies = res.headers.getSetCookie().map((c) => c.split(';')[0]);
+  return { to: res.headers.get('location'), sid: cookies.find((c) => /^sid=./.test(c)), joining: cookies.find((c) => /^joining=./.test(c)) };
+}
+
+test('Google로 처음 오면 동의해야 가입되고, 다음부터는 바로 로그인된다', async () => {
+  const me = { sub: 'g-1', email: 'New@gmail.com' };
+  const first = await google(me);
+  assert.deepEqual([first.to, first.sid], ['/#/google/join', undefined]);
+  assert.deepEqual((await call('GET', '/join', null, first.joining)).json, { email: 'new@gmail.com' });
+  assert.equal((await call('POST', '/join', {}, first.joining)).status, 400);
+  assert.equal((await call('POST', '/join', { agreed: true })).status, 410);
+  assert.deepEqual((await call('POST', '/join', { agreed: true }, first.joining)).json, { email: 'new@gmail.com', hasPassword: false });
+  assert.equal((await call('POST', '/join', { agreed: true }, first.joining)).status, 410);
+
+  const again = await google({ ...me, email: 'renamed@gmail.com' });
+  assert.equal(again.to, '/#/write');
+  assert.equal((await call('GET', '/me', null, again.sid)).json.email, 'new@gmail.com');
+  assert.equal((await call('POST', '/login', { email: 'new@gmail.com', password: '' })).status, 401);
+  assert.equal((await call('DELETE', '/me', { password: '' }, again.sid)).status, 400);
+  assert.equal((await call('DELETE', '/me', { confirm: '탈퇴' }, again.sid)).status, 200);
+  assert.equal((await google(me)).to, '/#/google/join');
+});
+
+test('이메일로 가입한 계정은 Google이 관리하는 주소일 때만 이어 준다', async () => {
+  await join_('same@gmail.com');
+  const linked = await google({ sub: 'g-2', email: 'same@gmail.com' });
+  assert.deepEqual((await call('GET', '/me', null, linked.sid)).json, { email: 'same@gmail.com', hasPassword: true });
+  assert.equal((await google({ sub: 'g-3', email: 'same@gmail.com' })).to, '/#/google/taken');
+  await join_('same@example.com');
+  assert.equal((await google({ sub: 'g-4', email: 'same@example.com' })).to, '/#/google/taken');
+  assert.equal((await google({ sub: 'g-4', email: 'same@example.com', hd: 'example.com' })).to, '/#/write');
+});
+
+test('위조됐거나 다른 곳에서 시작한 Google 로그인은 받지 않는다', async () => {
+  const me = { sub: 'g-5', email: 'forged@gmail.com' };
+  for (const bad of [{ iss: 'https://evil.example' }, { aud: 'other' }, { exp: 1 }, { nonce: 'x' }, { email_verified: false }]) {
+    assert.equal((await google({ ...me, ...bad })).to, '/#/google/failed', JSON.stringify(bad));
+  }
+  assert.equal((await google(me, (x) => ({ ...x, cookie: 'google=other' }))).to, '/#/google/failed');
+  assert.equal((await google(me, (x) => ({ ...x, cookie: 'a=b' }))).to, '/#/google/failed');
+  assert.equal((await google(me, (x) => ({ ...x, state: 'x' }))).to, '/#/google/failed');
+  assert.deepEqual((await call('GET', '/options')).json, { google: true });
+  assert.equal(createGoogle({}), null);
 });

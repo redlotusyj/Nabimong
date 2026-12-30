@@ -36,9 +36,15 @@ export interface TagCount {
 
 export interface Account {
   email: string;
+  // Google로만 가입했으면 false.
+  hasPassword: boolean;
 }
 
 export interface CodeRequest {
   token: string;
   mailSent: boolean;
+}
+
+export interface SignInOptions {
+  google: boolean;
 }
