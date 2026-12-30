@@ -80,12 +80,11 @@ function authView(mode: AuthMode = 'login', email = '', notice = '') {
   const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   const go = (m: AuthMode, text: string) => h('button', { type: 'button', class: 'link', onclick: () => authView(m, mail.value) }, text);
   const google = h('div', { class: 'google', hidden: true },
-    h('a', { href: '/api/google' }, h('img', { src: '/google.svg', alt: '' }), 'Google로 계속하기'),
-    h('p', { class: 'or' }, '또는'));
+    h('p', { class: 'or' }, '또는'),
+    h('a', { href: '/api/google' }, h('img', { src: '/google.svg', alt: '' }), 'Google로 계속하기'));
   if (mode !== 'reset') void options.then((o) => { google.hidden = !o.google; });
   view.replaceChildren(h('div', { class: 'auth' },
     h('img', { src: '/icon.png', alt: '' }), h('h1', {}, title), h('p', { class: 'dim' }, lead),
-    google,
     authForm(label, async () => {
       if (mode === 'login') {
         me = await api<Account>('POST', '/login', { email: mail.value, password: pass.value });
@@ -98,6 +97,7 @@ function authView(mode: AuthMode = 'login', email = '', notice = '') {
       mode === 'login' && h('label', {}, '비밀번호', pass),
       mode === 'signup' && agreements(),
     ], notice),
+    google,
     h('div', { class: 'links' }, mode === 'login' ? [go('signup', '처음이에요, 가입하기'), go('reset', '비밀번호를 잊었어요')] : go('login', '로그인으로 돌아가기')),
     mode === 'login' && h('div', { class: 'policies' }, policy('terms'), policy('privacy'))));
 }

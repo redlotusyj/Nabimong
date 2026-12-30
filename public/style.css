@@ -74,13 +74,12 @@ input:not([type=file], [type=date], [type=month], [type=checkbox]), .field {
 .auth label.check { grid-template-columns: auto 1fr; align-items: start; gap: 10px; min-height: 32px; color: var(--text); }
 .auth .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--lamp); }
 .auth .check a { display: inline; }
-.google { display: grid; gap: 14px; margin-top: 10px; }
+.google { display: grid; gap: 14px; }
 .google[hidden] { display: none; }
-.google a { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; border: 1px solid #747775; border-radius: 12px; background: #fff; color: #1f1f1f; font-weight: 600; text-decoration: none; }
+.google a { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: #1f1f1f; font-weight: 600; text-decoration: none; }
 .auth .google img { width: 20px; height: 20px; border-radius: 0; }
 .google .or { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--dim); }
 .google .or::before, .google .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
-.google:not([hidden]) + form { margin-top: 0; }
 .auth input[readonly] { color: var(--dim); }
 .policies { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .auth .policies { font-size: 14px; }
