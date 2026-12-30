@@ -49,4 +49,5 @@ export interface CodeRequest {
 
 export interface SignInOptions {
   google: boolean;
+  analytics: string | null;
 }

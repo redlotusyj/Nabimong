@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createAnalytics } from './analytics.ts';
 import { createApi, sendError, type Handler } from './app.ts';
 import { connectPostgres } from './db.ts';
 import { createGoogle } from './google.ts';
@@ -19,6 +20,7 @@ export default async function vercel(req: IncomingMessage, res: ServerResponse):
       db: connectPostgres(process.env.DATABASE_URL!.trim(), process.env.DATABASE_CA),
       mailer: createMailer(),
       google: createGoogle(),
+      analytics: createAnalytics(),
       secureCookie: true,
       trustProxy: true,
     });

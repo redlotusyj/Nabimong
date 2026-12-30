@@ -37,6 +37,8 @@ export interface ApiOptions {
   mailer: Mailer;
   // 없으면 Google 로그인 버튼을 보이지 않는다.
   google?: Google | null;
+  // 측정 ID. null이면 방문 통계를 묻지도 모으지도 않는다.
+  analytics?: () => string | null;
   secureCookie?: boolean;
   // Vercel처럼 앞단이 접속자 IP를 x-real-ip로 알려 주는 곳에서만 켠다.
   trustProxy?: boolean;
@@ -45,7 +47,7 @@ export interface ApiOptions {
 export type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
 // /api 아래의 모든 요청을 처리한다. 맥의 서버와 Vercel 함수가 함께 쓴다.
-export function createApi({ db, mailer, google = null, secureCookie = false, trustProxy = false }: ApiOptions): Handler {
+export function createApi({ db, mailer, google = null, analytics = () => null, secureCookie = false, trustProxy = false }: ApiOptions): Handler {
   const auth = createAuth(db, mailer);
   const dreams = createDreams(db);
   const cookie = (value: string, age: number, name = 'sid') =>
@@ -72,7 +74,7 @@ export function createApi({ db, mailer, google = null, secureCookie = false, tru
       res.end();
     };
 
-    if (method === 'GET' && path === '/options') return send({ google: Boolean(google) } satisfies SignInOptions);
+    if (method === 'GET' && path === '/options') return send({ google: Boolean(google), analytics: analytics() } satisfies SignInOptions);
     if (method === 'GET' && google && path.startsWith('/google')) {
       // Google에 등록한 주소와 다르면 Google이 거절하므로, 접속한 주소를 그대로 써도 된다.
       const redirectUri = `${secureCookie ? 'https' : 'http'}://${req.headers.host}/api/google/callback`;

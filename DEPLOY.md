@@ -64,6 +64,25 @@ Gmail 대신 [Resend](https://resend.com)로 `noti@nabimong.kr`에서 보냅니�
 | `GOOGLE_CLIENT_ID` | 클라이언트 ID |
 | `GOOGLE_CLIENT_SECRET` | 클라이언트 보안 비밀번호 |
 
+## 7. 방문 통계 (선택)
+
+Google 애널리틱스(GA4)로 방문자 수와 가입·꿈 적기 퍼널을 봅니다. 이용자가 동의한 경우에만 측정합니다.
+
+1. [analytics.google.com](https://analytics.google.com)에서 속성을 만들고, 시간대는 대한민국으로 고릅니다. 웹 데이터 스트림의 주소는 `https://nabimong.kr`입니다.
+2. 스트림의 **향상된 측정을 끕니다.** 켜 두면 찾기 화면의 검색어가 든 주소를 Google이 스스로 읽어 갈 수 있습니다.
+3. 데이터 보관 기간은 14개월로 고르고, **새 사용자 활동 발생 시 재설정**을 끕니다. 켜 두면 14개월보다 오래 남습니다. Google 신호 데이터는 켜지 않습니다. 개인정보처리방침에 이렇게 적혀 있습니다.
+4. 측정 ID(`G-`로 시작)를 Vercel의 `GA_MEASUREMENT_ID`에 넣고 다시 배포합니다.
+
+새 방침의 시행일(`server/analytics.ts`의 `ANALYTICS_FROM`) 전에는 ID를 넣어도 측정하지 않습니다.
+
+퍼널은 GA의 **탐색 → 유입경로 탐색 분석**에서 아래 이벤트를 차례로 넣어 만듭니다.
+
+| 퍼널 | 단계 |
+| --- | --- |
+| 이메일 가입 | `page_view`(페이지 제목 `signup`) → `signup_code_sent` → `signup_verified` → `sign_up` |
+| Google 가입 | `google_start` → `page_view`(페이지 제목 `join`) → `sign_up` |
+| 첫 기록 | `sign_up` → `dream_start` → `dream_save` |
+
 ## DB 모양이 바뀌었을 때
 
 `db/schema.sql`이 바뀐 버전을 올릴 때는 SQL Editor에서 파일 전체를 다시 실행합니다. 기존 기록은 지워지지 않습니다.

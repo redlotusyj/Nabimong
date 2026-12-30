@@ -257,7 +257,7 @@ test('위조됐거나 다른 곳에서 시작한 Google 로그인은 받지 않�
   assert.equal((await google(me, (x) => ({ ...x, cookie: 'google=other' }))).to, '/#/google/failed');
   assert.equal((await google(me, (x) => ({ ...x, cookie: 'a=b' }))).to, '/#/google/failed');
   assert.equal((await google(me, (x) => ({ ...x, state: 'x' }))).to, '/#/google/failed');
-  assert.deepEqual((await call('GET', '/options')).json, { google: true });
+  assert.deepEqual((await call('GET', '/options')).json, { google: true, analytics: null });
   assert.equal(createGoogle({}), null);
 });
 

@@ -60,6 +60,15 @@ input:not([type=file], [type=date], [type=month], [type=checkbox]), .field {
 #tabs svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #tabs a[aria-current] { color: var(--lamp); }
 #tabs a[aria-current] svg { stroke-width: 2.4; }
+#measure {
+  position: fixed; inset: auto 12px calc(var(--tabs) + var(--bottom) + 12px); z-index: 10; max-width: 520px; margin: 0 auto;
+  display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); font-size: 14px;
+}
+#tabs[hidden] ~ #measure { bottom: calc(var(--bottom) + 12px); }
+#measure div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#measure .link { justify-self: start; }
+/* 안내가 화면 아래쪽 버튼을 가리지 않게 자리를 비운다. */
+body:has(#measure) main { padding-bottom: calc(var(--tabs) + var(--bottom) + 260px); }
 #toast {
   position: fixed; left: 50%; bottom: calc(var(--tabs) + var(--bottom) + 16px); transform: translateX(-50%);
   z-index: 20; width: max-content; max-width: calc(100% - 40px); padding: 10px 16px; border-radius: 10px;
