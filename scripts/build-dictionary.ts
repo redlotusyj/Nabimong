@@ -1,4 +1,5 @@
 // dictionary/dreams.json을 누구나 볼 수 있는 해몽 사전(public/dream/*.html)과 sitemap.xml로 바꾼다.
+// 긴 풀이(more)가 있는 해몽은 목록 맨 위의 '많이 찾는 꿈'에도 나온다.
 // 검색에서 들어오는 길이므로 로그인 없이, 스크립트 없이도 읽히는 HTML로 만든다.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -71,6 +72,8 @@ export function renderEntry(entries: Entry[], at: number): string {
 <h1>${esc(entry.title)} 해몽</h1>
 <p>${tone(entry.tone)}</p>
 <p class="reading-text">${esc(entry.text)}</p>
+${(entry.more ?? []).map((m) => `<h2>${esc(m.title)}</h2>
+<p>${esc(m.text)}</p>`).join('\n')}
 ${variants.length ? `<h2>상황에 따라 달라지는 풀이</h2>
 ${variants.map((v) => `<section class="variant">
 <h3>${esc(v.title)} ${tone(v.tone)}</h3>
@@ -90,6 +93,9 @@ export function renderIndex(entries: Entry[]): string {
   return page('/dream', '꿈 해몽 사전', description, `<a class="link" href="/">나비몽</a>
 <h1>꿈 해몽 사전</h1>
 <p>자주 꾸는 꿈 ${entries.length}가지를 전해 내려오는 풀이로 정리했어요.</p>
+<h2>많이 찾는 꿈</h2>
+<p class="chips">${entries.filter((e) => e.more).map((e) => `<a class="chip" href="/dream/${e.id}">${esc(e.title)}</a>`).join('')}</p>
+<h2>모든 꿈</h2>
 <label class="find" hidden>찾을 말<input type="search" id="find" placeholder="뱀, 이빨, 시험…" autocomplete="off"></label>
 <p class="dim" id="none" hidden>아직 사전에 없는 말이에요. 나비몽에 꿈을 적으면 문장 속에서 맞는 해몽을 찾아 드려요.</p>
 <ul class="list" id="entries">

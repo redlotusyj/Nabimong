@@ -30,6 +30,13 @@ export interface DreamWithReading extends Dream {
   interpretations: Interpretation[];
 }
 
+// 내 꿈에 여러 번 나온 해몽. id는 해몽 사전의 주소(/dream/<id>)이기도 하다.
+export interface Frequent {
+  id: string;
+  title: string;
+  count: number;
+}
+
 export interface TagCount {
   tag: string;
   count: number;

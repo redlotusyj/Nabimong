@@ -1,4 +1,4 @@
-import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Kind, SignInOptions, TagCount, Tone, Update } from '../shared/types.d.ts';
+import type { Account, CodeRequest, Dream, DreamInput, DreamWithReading, Frequent, Kind, SignInOptions, TagCount, Tone, Update } from '../shared/types.d.ts';
 import { api, ApiError, h, messageOf, toast, type Child } from './dom.ts';
 import { openDrawing, shrinkPhoto } from './draw.ts';
 import { allowAnalytics, analyticsAllowed, analyticsReady, setUpAnalytics, showScreen, track, type Screen } from './analytics.ts';
@@ -454,9 +454,11 @@ const calendarView: View = async (isCurrent, _id, params) => {
 
 /* ---------- 찾기 ---------- */
 const searchView: View = async (isCurrent, _id, params) => {
-  const known = await api<TagCount[]>('GET', '/tags');
+  const [known, often] = await Promise.all([api<TagCount[]>('GET', '/tags'), api<Frequent[]>('GET', '/frequent')]);
   if (!isCurrent()) return;
-  const state = { q: params.get('q') ?? '', tag: params.get('tag') ?? '', kind: params.get('kind') ?? '' };
+  const state = { q: params.get('q') ?? '', tag: params.get('tag') ?? '', kind: params.get('kind') ?? '', symbol: params.get('symbol') ?? '' };
+  // 꿈을 지워 더는 자주 꾸는 꿈이 아니면, 풀 단추가 없으므로 고르지 않은 것으로 한다.
+  if (!often.some((f) => f.id === state.symbol)) state.symbol = '';
   const results = h('section', { 'aria-live': 'polite' });
   let run = 0;
   let timer: number | undefined;
@@ -469,12 +471,14 @@ const searchView: View = async (isCurrent, _id, params) => {
       const dreams = await api<Dream[]>('GET', `/dreams?${query}`);
       if (mine !== run || !isCurrent()) return;
       const words = state.q.split(/\s+/).map((w) => w.replace(/^#/, '')).filter(Boolean);
+      const picked = often.find((f) => f.id === state.symbol);
       results.replaceChildren(
         h('h2', {}, query.size ? `찾은 꿈 ${dreams.length}개` : `모든 꿈 ${dreams.length}개`),
+        picked ? h('a', { class: 'link', href: `/dream/${picked.id}` }, `${picked.title} 해몽 보기`) : '',
         dreams.length ? dreamList(dreams, words) : h('p', { class: 'dim empty' }, query.size ? '맞는 꿈이 없어요. 단어를 줄이거나 태그를 풀어 보세요.' : '아직 적어 둔 꿈이 없어요.'));
     } catch (err) { if (mine === run) failed(err); }
   }
-  const toggles = (items: [string, Child][], key: 'kind' | 'tag') => {
+  const toggles = (items: [string, Child][], key: 'kind' | 'tag' | 'symbol') => {
     const row = h('div', { class: 'chips' });
     const paint = () => [...row.children].forEach((b, i) => b.setAttribute('aria-pressed', String(state[key] === items[i][0])));
     row.append(...items.map(([v, label]) => h('button', {
@@ -490,7 +494,11 @@ const searchView: View = async (isCurrent, _id, params) => {
   view.replaceChildren(h('div', { class: 'search' },
     h('h1', {}, '찾기'),
     input, toggles(KINDS.map(([v]) => [v, kindLabel(v)]), 'kind'),
-    known.length > 0 && toggles(known.slice(0, 30).map((t) => [t.tag, `#${t.tag} ${t.count}`]), 'tag'), results));
+    known.length > 0 && toggles(known.slice(0, 30).map((t) => [t.tag, `#${t.tag} ${t.count}`]), 'tag'),
+    h('div', {}, h('p', { class: 'label' }, '자주 꾸는 꿈'), often.length
+      ? toggles(often.map((f) => [f.id, `${f.title} ${f.count}`]), 'symbol')
+      : h('p', { class: 'dim' }, '같은 꿈을 두 번 이상 적으면 여기에 모아 보여 드려요.')),
+    results));
   await find();
 };
 
@@ -638,7 +646,7 @@ const detailView: View = async (isCurrent, id) => {
     h('section', { class: 'reading' }, d.interpretations.length
       ? [h('h2', {}, '관련된 해몽'),
         // 내 기록보다 눈에 띄지 않게, 풀이는 누르면 펼친다.
-        d.interpretations.map((r) => h('details', {}, h('summary', {}, h('span', {}, r.title, h('small', { class: `tone ${r.tone}` }, TONES[r.tone]))), h('p', {}, r.text))),
+        d.interpretations.map((r) => h('details', {}, h('summary', {}, h('span', {}, r.title, h('small', { class: `tone ${r.tone}` }, TONES[r.tone]))), h('p', {}, r.text, ' ', h('a', { href: `/dream/${r.id}` }, '자세히 보기')))),
         h('p', { class: 'dim' }, '전해 내려오는 풀이를 모은 것이니 가볍게 읽어 주세요.')]
       : [h('h2', {}, '관련된 해몽을 찾을 수 없어요.'), h('p', { class: 'dim' }, '꿈에 나온 동물, 장소, 물건을 태그로 더하면 다시 찾아볼게요.')]),
     installGuide({ closable: true })));

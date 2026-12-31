@@ -1,6 +1,6 @@
 import celebrityData from '../dictionary/celebrities.json' with { type: 'json' };
 import dreamData from '../dictionary/dreams.json' with { type: 'json' };
-import type { Interpretation, Tone } from '../shared/types.d.ts';
+import type { Frequent, Interpretation, Tone } from '../shared/types.d.ts';
 
 interface Variant {
   when: string;
@@ -19,6 +19,8 @@ export interface Entry {
   not?: string;
   group?: string;
   variants?: Variant[];
+  // 해몽 사전 페이지에만 보이는 긴 풀이.
+  more?: { title: string; text: string }[];
 }
 interface Celebrities {
   names: string[];
@@ -130,4 +132,17 @@ export function interpret(content: string, tags: string[] = []): Interpretation[
     .filter((r, i, all) => !r.group || all.findIndex((x) => x.group === r.group) === i)
     .slice(0, 8)
     .map(({ order, specific, group, ...rest }) => rest);
+}
+
+// 두 번 이상 나온 해몽을 많이 나온 순서로. 한 꿈에서는 한 번만 센다.
+export function frequent(dreams: { content: string; tags: string[] }[], limit = 12): Frequent[] {
+  const counts = new Map<string, number>();
+  for (const d of dreams) {
+    for (const { id } of interpret(d.content, d.tags)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return dictionary
+    .map(({ id, title }): Frequent => ({ id, title, count: counts.get(id) ?? 0 }))
+    .filter((f) => f.count > 1)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit);
 }

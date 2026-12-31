@@ -153,6 +153,18 @@ test('태그는 대소문자를 묶어 세고, 이상한 글자에도 멈추지 
   assert.equal((await call('GET', '/dreams/999999999999', null, c)).status, 404);
 });
 
+test('자주 꾸는 꿈을 세고, 그 꿈만 골라 보여 준다', async () => {
+  // 가입 메일은 한 시간에 20통까지라, 앞에서 만든 계정으로 로그인해 쓴다.
+  const c = (await call('POST', '/login', { email: 'tags@example.com', password: 'password-1' })).cookie;
+  for (const content of ['뱀에게 쫓겼다', '구렁이가 집에 들어왔다', '바다에 갔다']) await call('POST', '/dreams', dream({ content }), c);
+  assert.deepEqual((await call('GET', '/frequent', null, c)).json, [{ id: 'snake', title: '뱀이 나오는 꿈', count: 2 }]);
+  const found = (await call('GET', '/dreams?symbol=snake', null, c)).json;
+  assert.deepEqual(found.map((d: { content: string }) => d.content).sort(), ['구렁이가 집에 들어왔다', '뱀에게 쫓겼다']);
+  assert.equal((await call('GET', '/dreams?symbol=snake&q=구렁이', null, c)).json.length, 1);
+  assert.equal((await call('GET', '/dreams?symbol=nope', null, c)).json.length, 0);
+  assert.equal((await call('GET', '/frequent')).status, 401);
+});
+
 test('로그인을 여러 번 틀리면 잠시 막고, 같은 인증으로 동시에 가입해도 계정은 하나다', async () => {
   await join_('limit@example.com');
   const tries = [];

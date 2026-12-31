@@ -4,7 +4,7 @@ import { createAuth, HttpError, newToken, type JsonBody, type SignedIn } from '.
 import type { Db } from './db.ts';
 import { createDreams } from './dreams.ts';
 import type { Google } from './google.ts';
-import { interpret } from './interpret.ts';
+import { frequent, interpret } from './interpret.ts';
 import type { Mailer } from './mail.ts';
 
 // Vercel 함수가 받을 수 있는 요청 크기(4.5MB)보다 작게 둔다.
@@ -134,7 +134,13 @@ export function createApi({ db, mailer, google = null, analytics = () => null, s
     }
     if (route === 'DELETE /google') { await auth.unlinkGoogle(user); return send({}); }
     if (route === 'GET /tags') return send(await dreams.tags(user.id));
-    if (route === 'GET /dreams') return send(await dreams.list(user.id, Object.fromEntries(url.searchParams)));
+    if (route === 'GET /dreams') {
+      // symbol: 이 해몽이 나온 꿈만. 글자가 아니라 해몽을 찾는 방식 그대로 고른다.
+      const symbol = url.searchParams.get('symbol');
+      const found = await dreams.list(user.id, Object.fromEntries(url.searchParams));
+      return send(symbol ? found.filter((d) => interpret(d.content, d.tags).some((r) => r.id === symbol)) : found);
+    }
+    if (route === 'GET /frequent') return send(frequent(await dreams.list(user.id, {})));
     if (route === 'POST /dreams') return send(withReading(await dreams.save(user.id, null, await readJson(req))));
     if (route === 'POST /images') return send(await dreams.addImage(user.id, await readBody(req, MAX_UPLOAD)));
 

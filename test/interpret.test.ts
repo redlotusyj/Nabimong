@@ -65,3 +65,14 @@ test('부모님, 친척, 아는 사람은 조상으로 한 번만 풀이한다',
   assert.deepEqual(ids('모르는 사람이 서 있었다'), []);
   assert.deepEqual(ids('모르는 할머니가 서 있었다'), []);
 });
+
+test('두 번 이상 나온 해몽만 많이 나온 순서로 센다', async () => {
+  const { frequent } = await import('../server/interpret.ts');
+  const dream = (content: string, tags: string[] = []) => ({ content, tags });
+  const found = frequent([
+    dream('뱀에게 물렸다. 뱀이 또 나왔다'), dream('뱀이 나왔다'), dream('', ['뱀']),
+    dream('이가 빠졌다'), dream('앞니가 흔들렸다'), dream('돼지를 봤다'), dream('아무 일도 없었다'),
+  ]);
+  assert.deepEqual(found, [{ id: 'snake', title: '뱀이 나오는 꿈', count: 3 }, { id: 'teeth', title: '이가 빠지는 꿈', count: 2 }]);
+  assert.deepEqual(frequent([]), []);
+});
