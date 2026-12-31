@@ -46,6 +46,8 @@ Node 안에서 도는 Postgres(PGlite)라서 인터넷에 올렸을 때 쓰는 S
 
 연예인 성씨는 `dictionary/celebrities.json`에 있습니다. `names`는 첫 글자가 성인 이름, `stage`는 활동명과 본명의 성, `ambiguous`는 일상어와 겹쳐 "가수 비"처럼 직업과 함께 적었을 때만 인식하는 이름입니다.
 
+사전의 해몽은 로그인 없이 볼 수 있는 해몽 사전(`/dream`, `/dream/snake`)으로도 공개됩니다. `npm run build`가 `scripts/build-dictionary.ts`로 `public/dream/`과 `public/sitemap.xml`을 만드니, 해몽을 고치면 페이지도 함께 바뀝니다. `id`가 주소가 되므로 이미 있는 해몽의 `id`는 바꾸지 마세요.
+
 전통 해몽에서 흔히 알려진 풀이를 바탕으로 새로 쓴 내용이며, 특정 해몽 DB를 가져온 것이 아닙니다.
 
 ## 약관과 개인정보처리방침

@@ -116,6 +116,7 @@ function authView(mode: AuthMode = 'login', email = '', notice = '') {
     ], notice),
     google,
     h('div', { class: 'links' }, mode === 'login' ? [go('signup', '처음이에요, 가입하기'), go('reset', '비밀번호를 잊었어요')] : go('login', '로그인으로 돌아가기')),
+    mode === 'login' && h('a', { class: 'quiet dictionary', href: '/dream' }, '꿈 해몽 사전'),
     mode === 'login' && h('div', { class: 'policies' }, policy('terms'), policy('privacy'))));
 }
 
@@ -546,6 +547,7 @@ const settingsView: View = async (isCurrent, _id, params) => {
     (google || me?.hasGoogle) && googleLink(result),
     analyticsReady() && h('div', {}, choices<boolean>('방문 통계', [[true, '동의'], [false, '동의 안 함']], analyticsAllowed, allowAnalytics),
       h('p', { class: 'dim' }, '동의하면 본 화면과 누른 단계를 Google 애널리틱스로 모아요. 꿈 내용과 이메일은 보내지 않아요.')),
+    h('div', {}, h('p', { class: 'label' }, '해몽 사전'), h('a', { class: 'link', href: '/dream' }, '꿈 해몽 사전 보기')),
     h('div', {}, h('p', { class: 'label' }, '약관과 정책'), h('div', { class: 'policies' }, policy('terms'), policy('privacy')),
       today() < POLICY_FROM && h('p', { class: 'dim' }, '2027년 1월 7일부터 개인정보처리방침이 바뀌어요. 동의한 분에 한해 방문 통계를 모으는 내용이 들어가요.')),
     updateLog(),

@@ -6,4 +6,7 @@ data/
 public/*.js
 # CHANGELOG.md에서 만들어지는 파일
 public/updates.json
+# dictionary/dreams.json에서 만들어지는 파일
+public/dream/
+public/sitemap.xml
 .vercel/

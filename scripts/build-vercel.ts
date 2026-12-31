@@ -40,6 +40,9 @@ json(join(out, 'config.json'), {
   routes: [
     { src: '/.*', headers: SECURITY_HEADERS, continue: true },
     { src: '/api/.*', dest: '/api' },
+    // 해몽 사전은 .html 없이 연다. server/local.ts의 staticName과 같아야 한다.
+    { src: '^/dream/?$', dest: '/dream/index.html' },
+    { src: '^/dream/([\\w-]+)$', dest: '/dream/$1.html' },
     { handle: 'filesystem' },
   ],
 });

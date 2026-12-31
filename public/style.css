@@ -93,7 +93,8 @@ body:has(#measure) main { padding-bottom: calc(var(--tabs) + var(--bottom) + 260
 .google .or::before, .google .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .auth input[readonly] { color: var(--dim); }
 .policies { display: flex; flex-wrap: wrap; gap: 0 20px; }
-.auth .policies { font-size: 14px; }
+.auth .policies { justify-content: center; margin-top: 28px; font-size: 14px; }
+.auth .dictionary { justify-self: center; display: inline-flex; align-items: center; margin-top: 10px; padding: 0 22px; text-decoration: none; }
 .auth input { color: var(--text); font-size: 16px; }
 .auth input.code { font-size: 26px; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
 .auth .links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 16px; }
@@ -271,3 +272,19 @@ section > h2 + .list { margin-top: 10px; }
   .doc td + td { margin-top: 8px; }
   .doc td::before { content: attr(data-label); display: block; font-size: 13px; color: var(--dim); }
 }
+
+/* 해몽 사전 */
+.dict .tone { margin-left: 0; }
+.dict h1 + p { margin-top: -8px; }
+.dict .reading-text { font-size: 18px; line-height: 1.75; }
+.dict .variant { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.dict .variant .tone, .dict .list .tone { margin-left: 6px; font-weight: 400; }
+.dict .chip { display: inline-flex; align-items: center; }
+.dict .invite { display: grid; gap: 12px; margin-top: 18px; padding: 18px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
+.dict .invite h2 { margin: 0; }
+.dict a.primary { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.dict .list a { min-height: 48px; align-items: center; }
+.dict .list .body { display: grid; gap: 2px; }
+.dict .find { display: grid; gap: 6px; font-size: 14px; color: var(--dim); }
+.dict .find input { color: var(--text); font-size: 16px; }
+.dict .list { padding-left: 0; gap: 0; }
